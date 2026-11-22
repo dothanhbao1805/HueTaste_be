@@ -1,5 +1,8 @@
+from decimal import Decimal
 import uuid
 
+from app.core.constants import LoaiThuThap
+from app.models import DiaDiem
 from app.repositories import anh_repo
 from app.services import thu_thap_service
 from tests.conftest import auth_header
@@ -72,6 +75,47 @@ def test_tim_dia_diem_theo_khoang_cach(client, db_session):
 
 
 
+def test_dia_diem_noi_bat(client, db_session):
+    def quan(ten, diem, so_luot=10, anh="https://img/a.jpg", trang_thai="active"):
+        return DiaDiem(
+            tenDiaDiem=ten,
+            diemTrungBinh=Decimal(diem) if diem else None,
+            soDanhGiaGoogle=so_luot,
+            hinhAnh=anh,
+            trangThai=trang_thai,
+        )
+
+    db_session.add_all(
+        [
+            quan("It luot", "5.0", so_luot=1),
+            quan("Nhieu luot", "4.6", so_luot=1000),
+            quan("Binh thuong A", "3.5"),
+            quan("Binh thuong B", "3.5"),
+            quan("Binh thuong C", "3.5"),
+            quan("Khong anh", "4.9", so_luot=2000, anh=None),
+            quan("Da an", "5.0", so_luot=5000, trang_thai="hidden"),
+            quan("Chua co diem", None, so_luot=5000),
+        ]
+    )
+    db_session.commit()
+
+    r = client.get(f"{API}/dia-diem/noi-bat")  # không cần token và không bị route /{id_dia_diem} bắt
+    assert r.status_code == 200
+    body = r.json()
+    assert [d["tenDiaDiem"] for d in body["items"]] == [
+        "Nhieu luot", "It luot", "Binh thuong A", "Binh thuong B", "Binh thuong C",
+    ]
+    assert body["total"] == 6 and body["page"] == 1 and body["size"] == 5
+    assert all(d["khoangCachKm"] is None for d in body["items"])
+
+    r = client.get(f"{API}/dia-diem/noi-bat", params={"size": 20}).json()
+    assert r["items"][-1]["tenDiaDiem"] == "Khong anh"  # quán không ảnh xếp sau dù điểm cao
+
+    assert len(client.get(f"{API}/dia-diem/noi-bat", params={"size": 2}).json()["items"]) == 2
+    assert client.get(f"{API}/dia-diem/noi-bat", params={"size": 21}).status_code == 422
+    assert client.get(f"{API}/dia-diem/{r['items'][0]['idDiaDiem']}").status_code == 200
+
+
 def test_so_thich_cua_toi(client, db_session, user_token):
     du_lieu = tao_du_lieu(db_session)
     h = auth_header(user_token)
@@ -102,3 +146,112 @@ def test_admin_thu_thap(client, admin_user, user_token, monkeypatch):
     ).json()["accessToken"]
     r = client.post(f"{API}/admin/thu-thap", json={"loai": "mon_an", "soMon": 20}, headers=auth_header(token))
     assert r.status_code == 202 and goi == [("mon_an", 20)]
+
+
+def test_admin_thu_thap_trang_thai(client, admin_user, user_token, db_session, monkeypatch):
+    monkeypatch.setattr(thu_thap_service, "_lan_cuoi", None)  # biến module, không để test khác làm bẩn
+    url = f"{API}/admin/thu-thap/trang-thai"
+    assert client.get(url, headers=auth_header(user_token)).status_code == 403
+    token = client.post(
+        f"{API}/auth/admin/login", json={"email": "admin@test.com", "matKhau": "adminpass123"}
+    ).json()["accessToken"]
+    h = auth_header(token)
+    assert client.get(url, headers=h).json() == {"dangChay": False, "lanCuoi": None}
+
+    def mon_an_gia(db, so_mon):
+        # giữa lúc chạy: trạng thái "đang chạy" và POST mới bị chặn 409 thay vì bỏ qua im lặng
+        r = client.get(url, headers=h).json()
+        assert r["dangChay"] and r["lanCuoi"]["ketThuc"] is None and r["lanCuoi"]["soMon"] == 3
+        r = client.post(f"{API}/admin/thu-thap", json={}, headers=h)
+        assert r.status_code == 409 and r.json()["code"] == "THU_THAP_DANG_CHAY"
+        return {"moi": 1}
+
+    monkeypatch.setattr(thu_thap_service, "thu_thap_mon_an", mon_an_gia)
+    thu_thap_service.chay(LoaiThuThap.MON_AN, 3, session_factory=lambda: _KhongDong(db_session))
+
+    lan_cuoi = client.get(url, headers=h).json()["lanCuoi"]
+    assert lan_cuoi["loai"] == "mon_an" and lan_cuoi["ketThuc"] and lan_cuoi["ketQua"] == {"monAn": {"moi": 1}}
+    assert client.get(url, headers=h).json()["dangChay"] is False
+
+
+class _KhongDong:
+    """Bọc session test để `with session_factory() as db` trong chay() không đóng session dùng chung."""
+
+    def __init__(self, db):
+        self.db = db
+
+    def __enter__(self):
+        return self.db
+
+    def __exit__(self, *_):
+        return False
+
+
+def test_tim_mon_so_quan_tieu_bieu_va_sap_xep(client, db_session):
+    tao_du_lieu(db_session)
+    r = client.get(f"{API}/mon-an", params={"sapXep": "pho_bien"}).json()
+    assert [(m["tenMon"], m["soQuan"], m["laMonTieuBieu"]) for m in r["items"]] == [
+        ("Bánh bèo", 2, True),
+        ("Bún bò Huế", 1, True),
+        ("Chè bắp", 0, False),
+    ]
+    r = client.get(f"{API}/mon-an", params={"sapXep": "gia_thap"}).json()
+    assert [m["tenMon"] for m in r["items"]] == ["Chè bắp", "Bánh bèo", "Bún bò Huế"]
+    r = client.get(f"{API}/mon-an").json()  # mặc định theo tên như trước
+    assert [m["tenMon"] for m in r["items"]] == ["Bánh bèo", "Bún bò Huế", "Chè bắp"]
+    assert client.get(f"{API}/mon-an", params={"sapXep": "moi_nhat"}).status_code == 422
+
+
+def test_tim_mon_bo_quan_an_khi_dem(client, db_session):
+    du_lieu = tao_du_lieu(db_session)
+    du_lieu["xa"].trangThai = "hidden"
+    db_session.commit()
+    r = client.get(f"{API}/mon-an", params={"q": "banh beo"}).json()
+    # quán xa bị ẩn: còn 1 quán, mà ở quán còn lại món không phải món đặc trưng
+    assert (r["items"][0]["soQuan"], r["items"][0]["laMonTieuBieu"]) == (1, False)
+
+
+def test_tim_mon_nhieu_nguyen_lieu_phai_du(client, db_session):
+    from app.models import MonAnNguyenLieu
+
+    du_lieu = tao_du_lieu(db_session)
+    db_session.add(
+        MonAnNguyenLieu(idMonAn=du_lieu["bun_bo"].idMonAn, idNguyenLieu=du_lieu["tom"].idNguyenLieu, laThanhPhanChinh=False)
+    )
+    db_session.commit()
+    r = client.get(f"{API}/mon-an", params={"nguyenLieu": "tôm"}).json()
+    assert {m["tenMon"] for m in r["items"]} == {"Bánh bèo", "Bún bò Huế"}
+    r = client.get(f"{API}/mon-an", params=[("nguyenLieu", "tôm"), ("nguyenLieu", "thịt bò")]).json()
+    assert [m["tenMon"] for m in r["items"]] == ["Bún bò Huế"]
+
+
+def test_khu_vuc_tu_toa_do():
+    from app.core.geo import khu_vuc
+
+    assert khu_vuc(16.4698, 107.5786) == "co_do"  # Đại Nội
+    assert khu_vuc(16.4723, 107.5887) == "co_do"  # chợ Đông Ba
+    assert khu_vuc(16.4600, 107.5550) == "bo_bac"  # Kim Long
+    assert khu_vuc(16.4900, 107.5700) == "bo_bac"  # bắc sông đào Cửa Hậu
+    assert khu_vuc(16.4520, 107.5980) == "bo_nam"  # An Cựu
+    assert khu_vuc(16.4790, 107.6010) == "bo_nam"  # Vĩ Dạ
+    assert khu_vuc(16.4567, 107.5778) == "bo_nam"  # ga Huế
+    assert khu_vuc(16.0544, 108.2022) is None  # Đà Nẵng
+    assert khu_vuc(None, 107.58) is None
+
+
+def test_tim_dia_diem_theo_khu_vuc(client, db_session):
+    tao_du_lieu(db_session)
+    db_session.add(
+        DiaDiem(
+            tenDiaDiem="Cơm hẻm Đại Nội", viDo=Decimal("16.4698"), kinhDo=Decimal("107.5786"),
+            trangThai="active", maGooglePlace="p_co_do",
+        )
+    )
+    db_session.commit()
+    tat_ca = client.get(f"{API}/dia-diem").json()["items"]
+    assert {d["tenDiaDiem"]: d["khuVuc"] for d in tat_ca} == {
+        "Bún bò O Phượng": "bo_nam", "Bánh bèo Bà Đỏ": "bo_bac", "Cơm hẻm Đại Nội": "co_do",
+    }
+    r = client.get(f"{API}/dia-diem", params={"khuVuc": "bo_bac"}).json()
+    assert r["total"] == 1 and r["items"][0]["tenDiaDiem"] == "Bánh bèo Bà Đỏ"
+    assert client.get(f"{API}/dia-diem", params={"khuVuc": "bo_tay"}).status_code == 422

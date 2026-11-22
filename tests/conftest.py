@@ -11,6 +11,13 @@ from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
 from app.models.nguoi_dung import NguoiDung
+from app.services import kiem_tra_anh_service
+
+
+@pytest.fixture(autouse=True)
+def anh_luon_tai_duoc(monkeypatch):
+    """Pipeline tải thử mọi ảnh; test không được gọi mạng thật nên mặc định coi ảnh đều dùng được."""
+    monkeypatch.setattr(kiem_tra_anh_service, "kiem_tra", lambda url: kiem_tra_anh_service.OK)
 
 
 @pytest.fixture()

@@ -44,6 +44,11 @@ def _them(db: Session, model: Any, cot_cha: str, id_cha: uuid.UUID, anh: dict[st
     return True
 
 
+def xoa(db: Session, anh: AnhMonAn | AnhDiaDiem) -> None:
+    db.delete(anh)
+    db.flush()
+
+
 def dem_mon(db: Session, id_mon: uuid.UUID) -> int:
     return _dem(db, AnhMonAn, AnhMonAn.idMonAn, id_mon)
 

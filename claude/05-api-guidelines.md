@@ -13,17 +13,20 @@
 | Method | Path | Quyền |
 |---|---|---|
 | POST | /auth/register, /auth/login, /auth/admin/login, /auth/refresh | public |
+| POST | /auth/google (body `{idToken}`; xác thực qua `google_service`, tìm/tạo user theo email, cần `GOOGLE_CLIENT_ID`) | public |
 | POST | /auth/forgot-password, /auth/reset-password | public |
 | GET, PATCH | /users/me | user |
 | POST | /users/me/change-password | user |
 | GET | /admin/users (q, vaiTro, trangThai, page, size), /admin/users/{idNguoiDung} | admin |
 | PATCH | /admin/users/{idNguoiDung}/status | admin |
 | GET | /danh-muc, /so-thich, /che-do-an, /nguyen-lieu (`?q=&size=`) | public |
-| GET | /mon-an (q không dấu, idDanhMucMonAn, nguyenLieu, page, size), /mon-an/{idMonAn} | public |
-| GET | /dia-diem (q, viDo, kinhDo, banKinhKm, idMonAn, page, size), /dia-diem/{idDiaDiem} (`anhUrl` là URL ảnh công khai) | public |
+| GET | /mon-an (q không dấu, idDanhMucMonAn, nguyenLieu lặp lại = món có đủ tất cả, `sapXep=ten\|pho_bien\|gia_thap` mặc định `ten`, page, size; mỗi món kèm `soQuan` (quán ACTIVE đang bán), `laMonTieuBieu` (món đặc trưng của ít nhất một quán)), /mon-an/{idMonAn} | public |
+| GET | /dia-diem (q, viDo, kinhDo, banKinhKm, idMonAn, `khuVuc=co_do\|bo_bac\|bo_nam`, page, size), /dia-diem/{idDiaDiem} (`anhUrl` là URL ảnh công khai; mọi `DiaDiemOut` kèm `khuVuc` tính từ tọa độ bằng `app.core.geo.khu_vuc`, null khi thiếu tọa độ/ngoài TP Huế) | public |
+| GET | /dia-diem/noi-bat (`size` 1–20, mặc định 5): quán ACTIVE có điểm, quán có ảnh trước, xếp theo điểm có trọng số số lượt đánh giá | public |
 | GET, PUT | /users/me/so-thich `{soThich:[{idSoThich,mucDo}]}`, /users/me/che-do-an `{cheDoAn:[{idCheDoAn,ghiChu}]}` | user |
 | POST | /goi-y `{viDo,kinhDo,buaAn,nganSach,ghiChu,nguyenLieuTranh,soMon,soDiaDiem}` | user |
-| POST | /admin/thu-thap `{loai: mon_an\|dia_diem\|tat_ca, soMon}` → 202 | admin |
+| POST | /admin/thu-thap `{loai: mon_an\|dia_diem\|tat_ca, soMon}` → 202; đang có lần chạy giữ khoá (kể cả worker) → 409 `THU_THAP_DANG_CHAY` | admin |
+| GET | /admin/thu-thap/trang-thai → `{dangChay, lanCuoi: {loai, soMon, batDau, ketThuc, ketQua} \| null}`; `dangChay` theo `IS_FREE_LOCK` (thấy cả worker), `lanCuoi` chỉ nhớ trong RAM tiến trình API (mất khi restart) | admin |
 | GET, POST | /admin/danh-muc (`soMon` kèm theo; trùng tên 409 `DANH_MUC_EXISTS`) | admin |
 | PATCH, DELETE | /admin/danh-muc/{idDanhMucMonAn} (còn món → 409 `DANH_MUC_IN_USE`) | admin |
 | GET, PUT | /users/me/nhu-cau (`?ngay=`, mặc định hôm nay) `{ngay?, buaAn, gioAn?, nganSach?, ghiChu?, nguyenLieuTranh?:[idNguyenLieu]}` upsert theo ngày+bữa (PUT ghi đè toàn bộ) | user |
@@ -31,7 +34,8 @@
 | POST | /uploads (multipart `file`, `?loai=avatar\|mon_an`) → 201 `{url}`; JPEG/PNG/WEBP ≤ `UPLOAD_MAX_MB` | user |
 | POST | /users/me/avatar (multipart `file`) → `NguoiDungOut` | user |
 | POST | /scan (multipart `file`) → `ScanOut` `{trangThai: CO_TRONG_HE_THONG\|DANG_CAP_NHAT\|CHUA_XAC_MINH\|KHONG_LUU, monAn?, monTuongTu}`; không phải món ăn → 422 `KHONG_NHAN_DIEN_DUOC`; quá `SCAN_TOI_DA_MOI_NGAY` → 429 `SCAN_QUA_GIOI_HAN`; model lỗi hết → 502 `SCAN_KHONG_KHA_DUNG`. App nên thu ảnh về ~1024px trước khi gửi | user |
-| GET | /scan/{idLichSuScan} (gọi lại ~3s/lần khi `DANG_CAP_NHAT`), /users/me/lich-su-scan (`page`, `size`) | user |
+| GET | /scan/{idLichSuScan} (gọi lại ~3s/lần khi `DANG_CAP_NHAT`), /users/me/lich-su-scan (`page`, `size`, `loc=tat_ca\|dac_san\|dang_cap_nhat\|da_luu`) → `{trangThai, moTaNgan, laMonDacTrungHue, daLuu, ...}`; bỏ ảnh không phải món và lượt đã xóa | user |
+| DELETE, POST | /users/me/lich-su-scan/{id} (xóa mềm, vẫn tính giới hạn scan/ngày), /users/me/lich-su-scan/{id}/khoi-phuc (hoàn tác) | user |
 | GET | /users/me/yeu-thich (`?loai=mon_an\|dia_diem`) → `{monAn, diaDiem}` | user |
 | POST | /users/me/yeu-thich `{idMonAn}` hoặc `{idDiaDiem}` → 201 (lặp lại không lỗi) | user |
 | DELETE | /users/me/yeu-thich/mon-an/{idMonAn}, /users/me/yeu-thich/dia-diem/{idDiaDiem} | user |
@@ -44,6 +48,9 @@
 | POST | /admin/bao-cao/{idBaoCao}/xu-ly `{chiTiet:[{idChiTietBaoCao, ketQua: VI_PHAM\|KHONG_VI_PHAM}], anQuan, ketQuaXuLy?}` (đủ mọi món; đã xử lý → 409) | admin |
 | GET | /admin/scan/mon-khong-luu → `[{tenMon, soLanScan, soNguoiScan, lanCuoi}]` (món scan không đặc trưng Huế) | admin |
 | GET | /admin/thong-ke (`soNgay` 1–90, mặc định 7) → `{tongQuan, goiYTheoNgay, topMonGoiY}` | admin |
+| POST, GET | /tro-chuyen (tạo cuộc trò chuyện → 201; danh sách `page`, `size`, mới nhất trước) | user |
+| GET, POST | /tro-chuyen/{id}/tin-nhan (GET: `Page[TinNhanOut]`; POST `{noiDung, viDo?, kinhDo?}` → `{tinNhanNguoiDung, traLoi, monAn, diaDiem}`; Gemini lỗi → 502 `CHATBOT_KHONG_KHA_DUNG`) | user |
+| DELETE | /tro-chuyen/{id} (không phải của mình → 404 `CUOC_TRO_CHUYEN_NOT_FOUND`) | user |
 | GET | /uploads/{đường dẫn} (ảnh đã tải lên, ngoài `/api/v1`) | public |
 
 `GET /mon-an/{id}`, `GET /dia-diem/{id}` trả thêm `daYeuThich` (true khi gửi token của người đã yêu thích).

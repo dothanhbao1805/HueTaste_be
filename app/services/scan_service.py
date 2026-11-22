@@ -24,7 +24,7 @@ from app.models.nguoi_dung import NguoiDung
 from app.repositories import danh_muc_repo, lich_su_scan_repo, mon_an_repo
 from app.schemas.common import Page
 from app.schemas.mon_an import MonAnOut
-from app.schemas.scan import LichSuScanOut, MonScanKhongLuuOut, ScanOut, TrangThaiScan
+from app.schemas.scan import LichSuScanOut, LocLichSuScan, MonScanKhongLuuOut, ScanOut, TrangThaiScan
 from app.services import gemini_service, luu_tru_service, mon_an_service, thu_thap_service
 
 logger = logging.getLogger(__name__)
@@ -165,15 +165,19 @@ def _ket_qua(db: Session, user: NguoiDung, scan: LichSuScan, base_url: str) -> S
         for m in mon_an_repo.list_active(db)
         if m.tenChuanHoa in ten_giong and m.idMonAn != scan.idMonAn
     ][:3]
-    if mon is None:
-        trang_thai = TrangThaiScan.KHONG_LUU
-    elif _dang_cap_nhat(mon.idMonAn):
-        trang_thai = TrangThaiScan.DANG_CAP_NHAT
-    else:
-        trang_thai = TrangThaiScan.CHUA_XAC_MINH
     if mon and mon.moTa and not out["moTaNgan"]:
         out["moTaNgan"] = mon.moTa
-    return ScanOut(**out, trangThai=trang_thai, monTuongTu=tuong_tu)
+    return ScanOut(**out, trangThai=_trang_thai(mon), monTuongTu=tuong_tu)
+
+
+def _trang_thai(mon: MonAn | None) -> TrangThaiScan:
+    if mon is None:
+        return TrangThaiScan.KHONG_LUU
+    if mon.trangThai == TrangThaiNoiDung.ACTIVE.value:
+        return TrangThaiScan.CO_TRONG_HE_THONG
+    if _dang_cap_nhat(mon.idMonAn):
+        return TrangThaiScan.DANG_CAP_NHAT
+    return TrangThaiScan.CHUA_XAC_MINH
 
 
 def scan(
@@ -218,32 +222,66 @@ def scan(
     return _ket_qua(db, user, scan_moi, base_url)
 
 
-def get_ket_qua(db: Session, user: NguoiDung, id_scan: uuid.UUID, base_url: str) -> ScanOut:
+def _scan_cua_minh(db: Session, user: NguoiDung, id_scan: uuid.UUID) -> LichSuScan:
     scan_ = lich_su_scan_repo.get_by_id(db, id_scan)
     if scan_ is None or scan_.idNguoiDung != user.idNguoiDung:
+        raise NotFoundError("Không tìm thấy lượt scan", "SCAN_NOT_FOUND")
+    return scan_
+
+
+def get_ket_qua(db: Session, user: NguoiDung, id_scan: uuid.UUID, base_url: str) -> ScanOut:
+    scan_ = _scan_cua_minh(db, user, id_scan)
+    if scan_.daXoa:
         raise NotFoundError("Không tìm thấy lượt scan", "SCAN_NOT_FOUND")
     if not json.loads(scan_.ketQuaTho or "{}").get("laMonAn"):
         raise AppException("KHONG_NHAN_DIEN_DUOC", "Không nhận ra món ăn trong ảnh, hãy chụp rõ hơn", 422)
     return _ket_qua(db, user, scan_, base_url)
 
 
-def lich_su(db: Session, user: NguoiDung, page: int, size: int, base_url: str) -> Page[LichSuScanOut]:
-    items, total = lich_su_scan_repo.list_cua_user(db, user.idNguoiDung, page, size)
-    ten_mon = {m.idMonAn: m.tenMon for m in mon_an_repo.list_chua_an(db)}
+_LOC_DANG_CAP_NHAT = {TrangThaiScan.DANG_CAP_NHAT, TrangThaiScan.CHUA_XAC_MINH}
+
+
+def lich_su(
+    db: Session, user: NguoiDung, page: int, size: int, base_url: str, loc: LocLichSuScan = LocLichSuScan.TAT_CA
+) -> Page[LichSuScanOut]:
+    """Lượt scan ra món ăn (bỏ ảnh không phải món và lượt đã xóa), mới nhất trước, lọc theo `loc`."""
+    mon_theo_id = {m.idMonAn: m for m in mon_an_repo.list_chua_an(db)}
+    yeu_thich = mon_an_repo.yeu_thich_ids(db, user.idNguoiDung)
+    # shortcut: lọc theo JSON ketQuaTho trong Python rồi mới cắt trang; mỗi người bị giới hạn scan/ngày nên
+    # danh sách nhỏ. Khi lịch sử lớn thì tách laMonAn/laMonDacTrungHue ra cột riêng để lọc bằng SQL.
     out = []
-    for s in items:
+    for s in lich_su_scan_repo.list_cua_user(db, user.idNguoiDung):
         kq = json.loads(s.ketQuaTho or "{}")
-        out.append(
-            LichSuScanOut(
-                idLichSuScan=s.idLichSuScan,
-                duongDanAnh=_url(base_url, s.duongDanAnh),
-                tenMonNhanDien=ten_mon.get(s.idMonAn) or kq.get("tenMonThucTe"),
-                doTinCay=float(s.doTinCay) if s.doTinCay is not None else None,
-                idMonAn=s.idMonAn,
-                ngayTao=s.ngayTao,
-            )
+        if not kq.get("laMonAn"):
+            continue
+        mon = mon_theo_id.get(s.idMonAn) if s.idMonAn else None
+        dong = LichSuScanOut(
+            idLichSuScan=s.idLichSuScan,
+            trangThai=_trang_thai(mon),
+            duongDanAnh=_url(base_url, s.duongDanAnh),
+            tenMonNhanDien=(mon.tenMon if mon else None) or kq.get("tenMonThucTe"),
+            doTinCay=float(s.doTinCay) if s.doTinCay is not None else None,
+            moTaNgan=kq.get("moTaNgan") or (mon.moTa if mon else None),
+            laMonDacTrungHue=bool(kq.get("laMonDacTrungHue")),
+            daLuu=s.idMonAn in yeu_thich,
+            idMonAn=s.idMonAn,
+            ngayTao=s.ngayTao,
         )
-    return Page[LichSuScanOut](items=out, total=total, page=page, size=size)
+        if (
+            loc == LocLichSuScan.TAT_CA
+            or (loc == LocLichSuScan.DAC_SAN and dong.laMonDacTrungHue)
+            or (loc == LocLichSuScan.DANG_CAP_NHAT and dong.trangThai in _LOC_DANG_CAP_NHAT)
+            or (loc == LocLichSuScan.DA_LUU and dong.daLuu)
+        ):
+            out.append(dong)
+    dau = (page - 1) * size
+    return Page[LichSuScanOut](items=out[dau : dau + size], total=len(out), page=page, size=size)
+
+
+def dat_da_xoa(db: Session, user: NguoiDung, id_scan: uuid.UUID, da_xoa: bool) -> None:
+    """Xóa mềm (hoặc khôi phục) một lượt scan khỏi lịch sử của chính người dùng."""
+    _scan_cua_minh(db, user, id_scan).daXoa = da_xoa
+    db.commit()
 
 
 def list_mon_khong_luu(db: Session) -> list[MonScanKhongLuuOut]:

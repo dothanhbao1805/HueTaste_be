@@ -1,5 +1,5 @@
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
 
@@ -20,6 +20,9 @@ def search_dia_diem(
     kinhDo: Annotated[float | None, Query(ge=-180, le=180)] = None,
     banKinhKm: Annotated[float, Query(gt=0, le=50)] = 5,
     idMonAn: uuid.UUID | None = None,
+    khuVuc: Annotated[
+        Literal["co_do", "bo_bac", "bo_nam"] | None, Query(description="Kinh thành & Gia Hội, bờ bắc, bờ nam sông Hương")
+    ] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     size: Annotated[int, Query(ge=1, le=100)] = 20,
 ):
@@ -32,7 +35,14 @@ def search_dia_diem(
         id_mon=idMonAn,
         page=page,
         size=size,
+        khu_vuc_loc=khuVuc,
     )
+
+
+@router.get("/noi-bat", response_model=Page[DiaDiemOut])
+def list_noi_bat(db: DbSession, size: Annotated[int, Query(ge=1, le=20)] = 5):
+    # Phải đứng trước /{id_dia_diem}, nếu không "noi-bat" bị parse thành UUID và trả 422
+    return dia_diem_service.noi_bat(db, size)
 
 
 @router.get("/{id_dia_diem}", response_model=DiaDiemChiTietOut)

@@ -44,11 +44,13 @@ class Settings(BaseSettings):
     GEMINI_MODEL_DU_PHONG: str = "gemini-3.5-flash-lite,gemini-flash-latest"
     GEMINI_MAX_TOKEN_RA: int = 8192  # chặn model lặp vô hạn khi trả JSON dài
     # Scan ảnh món: thử lần lượt, lỗi/timeout chuyển ngay model kế (benchmark: Flash-Lite nhanh và đúng nhất)
-    GEMINI_MODEL_SCAN: str = "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemma-4-26b-a4b-it"
-    SCAN_TIMEOUT_GIAY: float = 20.0
+    # Chatbot (function calling): thử lần lượt, lỗi/timeout chuyển ngay model kế vì người dùng đang chờ
+    GEMINI_MODEL_CHAT: str = "gemini-3.5-flash-lite"
+    CHAT_TIMEOUT_GIAY: float = 30.0
     SCAN_TOI_DA_MOI_NGAY: int = 30  # mỗi người dùng, chống đốt quota free và spam tạo món
     SCAN_CHO_LAM_GIAU_GIAY: int = 120  # quá thời gian này mà món vẫn unverified -> CHUA_XAC_MINH
     SERPER_API_KEY: str = ""  # serper.dev - tìm quán trên Google Maps
+    GOOGLE_CLIENT_ID: str = ""  # Web Client ID (đăng nhập Google); nhiều ID cách nhau dấu phẩy
     WIKI_USER_AGENT: str = "HueTasteBot/0.1 (do-an-tot-nghiep; contact: admin@hue-food.local)"
     HTTP_TIMEOUT_GIAY: float = 30.0
 

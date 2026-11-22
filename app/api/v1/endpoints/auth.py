@@ -1,7 +1,15 @@
 from fastapi import APIRouter, status
 
 from app.api.deps import DbSession
-from app.schemas.auth import DangKy, DangNhap, DatLaiMatKhau, QuenMatKhau, RefreshRequest, TokenOut
+from app.schemas.auth import (
+    DangKy,
+    DangNhap,
+    DatLaiMatKhau,
+    GoogleLogin,
+    QuenMatKhau,
+    RefreshRequest,
+    TokenOut,
+)
 from app.schemas.common import Message
 from app.services import auth_service
 
@@ -16,6 +24,11 @@ def register(body: DangKy, db: DbSession):
 @router.post("/login", response_model=TokenOut)
 def login(body: DangNhap, db: DbSession):
     return auth_service.login(db, email=body.email, mat_khau=body.matKhau)
+
+
+@router.post("/google", response_model=TokenOut)
+def google_login(body: GoogleLogin, db: DbSession):
+    return auth_service.login_google(db, id_token=body.idToken)
 
 
 @router.post("/admin/login", response_model=TokenOut)

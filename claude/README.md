@@ -10,5 +10,6 @@
 6. [06-how-to-add-feature.md](06-how-to-add-feature.md) – checklist thêm tính năng (có ví dụ).
 7. [07-testing-and-running.md](07-testing-and-running.md) – cài đặt, chạy, test.
 8. [08-pipeline-va-goi-y.md](08-pipeline-va-goi-y.md) – pipeline thu thập dữ liệu, chống trùng, worker, công thức gợi ý.
+9. [09-chatbot.md](09-chatbot.md) – trợ lý ảo `/tro-chuyen`: function calling, tool, lưu tin nhắn, API.
 
 Khi user yêu cầu tính năng mới: tra tài liệu đồ án (`E:\Đồ án tốt nghiệp\Cac_chuc_nang_cua_tac_nhan.docx`, `ERD.mdj`) để lấy đúng tên bảng/cột, rồi làm theo `06-how-to-add-feature.md`. Cập nhật lại các file rules này nếu thay đổi kiến trúc hoặc thêm module.

@@ -22,6 +22,7 @@ from app.schemas.mon_an import (
     DanhMucOut,
     MonAnChiTietOut,
     MonAnOut,
+    MonAnTimKiemOut,
     NguyenLieuItemOut,
     NguyenLieuOut,
     QuanBanMonOut,
@@ -43,16 +44,19 @@ def search(
     *,
     q: str | None,
     id_danh_muc: uuid.UUID | None,
-    nguyen_lieu: str | None,
+    nguyen_lieu: list[str],
+    sap_xep: str,
     page: int,
     size: int,
-) -> Page[MonAnOut]:
-    items, total = mon_an_repo.search(
-        db, q=q, id_danh_muc=id_danh_muc, nguyen_lieu=nguyen_lieu, page=page, size=size
+) -> Page[MonAnTimKiemOut]:
+    rows, total = mon_an_repo.search(
+        db, q=q, id_danh_muc=id_danh_muc, nguyen_lieu=nguyen_lieu, sap_xep=sap_xep, page=page, size=size
     )
-    return Page[MonAnOut](
-        items=[MonAnOut.model_validate(m) for m in items], total=total, page=page, size=size
-    )
+    items = [
+        MonAnTimKiemOut.model_validate(mon).model_copy(update={"soQuan": so_quan, "laMonTieuBieu": tieu_bieu})
+        for mon, so_quan, tieu_bieu in rows
+    ]
+    return Page[MonAnTimKiemOut](items=items, total=total, page=page, size=size)
 
 
 def get_active(db: Session, id_mon: uuid.UUID) -> MonAn:

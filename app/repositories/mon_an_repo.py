@@ -86,30 +86,55 @@ def search(
     *,
     q: str | None,
     id_danh_muc: uuid.UUID | None,
-    nguyen_lieu: str | None,
+    nguyen_lieu: list[str],
+    sap_xep: str,
     page: int,
     size: int,
-) -> tuple[list[MonAn], int]:
-    stmt = select(MonAn).where(MonAn.trangThai == _ACTIVE)
+) -> tuple[list[tuple[MonAn, int, bool]], int]:
+    """Trả (món, số quán ACTIVE đang bán, có là món đặc trưng ở quán nào) và tổng số món khớp."""
+    so_quan = (
+        select(func.count(MonAnDiaDiem.idMonAnDiaDiem))
+        .join(DiaDiem, DiaDiem.idDiaDiem == MonAnDiaDiem.idDiaDiem)
+        .where(MonAnDiaDiem.idMonAn == MonAn.idMonAn, DiaDiem.trangThai == _ACTIVE)
+        .correlate(MonAn)
+        .scalar_subquery()
+    )
+    tieu_bieu = exists(
+        select(MonAnDiaDiem.idMonAnDiaDiem)
+        .join(DiaDiem, DiaDiem.idDiaDiem == MonAnDiaDiem.idDiaDiem)
+        .where(
+            MonAnDiaDiem.idMonAn == MonAn.idMonAn,
+            MonAnDiaDiem.laMonDacTrung.is_(True),
+            DiaDiem.trangThai == _ACTIVE,
+        )
+    ).correlate(MonAn)
+    stmt = select(MonAn, so_quan.label("so_quan"), tieu_bieu.label("tieu_bieu")).where(MonAn.trangThai == _ACTIVE)
     if q:
         # so trên tenChuanHoa nên gõ không dấu vẫn tìm được
         stmt = stmt.where(MonAn.tenChuanHoa.like(f"%{chuan_hoa_ten(q)}%"))
     if id_danh_muc:
         stmt = stmt.where(MonAn.idDanhMucMonAn == id_danh_muc)
-    if nguyen_lieu:
+    # mỗi nguyên liệu một điều kiện: món phải có đủ tất cả
+    for ten in {t.strip().lower() for t in nguyen_lieu if t.strip()}:
         stmt = stmt.where(
             exists(
                 select(MonAnNguyenLieu.idMonAnNguyenLieu)
                 .join(NguyenLieu, NguyenLieu.idNguyenLieu == MonAnNguyenLieu.idNguyenLieu)
                 .where(
                     MonAnNguyenLieu.idMonAn == MonAn.idMonAn,
-                    func.lower(NguyenLieu.tenNguyenLieu).like(f"%{nguyen_lieu.strip().lower()}%"),
+                    func.lower(NguyenLieu.tenNguyenLieu).like(f"%{ten}%"),
                 )
             )
         )
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    items = db.scalars(stmt.order_by(MonAn.tenMon).offset((page - 1) * size).limit(size)).all()
-    return list(items), total
+    if sap_xep == "pho_bien":
+        thu_tu = (so_quan.desc(), MonAn.tenMon)
+    elif sap_xep == "gia_thap":
+        thu_tu = (MonAn.giaThamKhaoTu.is_(None), MonAn.giaThamKhaoTu, MonAn.tenMon)
+    else:
+        thu_tu = (MonAn.tenMon,)
+    rows = db.execute(stmt.order_by(*thu_tu, MonAn.idMonAn).offset((page - 1) * size).limit(size)).all()
+    return [(r[0], int(r[1] or 0), bool(r[2])) for r in rows], total
 
 
 def nguyen_lieu_of(db: Session, id_mon: uuid.UUID) -> list[tuple[NguyenLieu, bool]]:

@@ -88,15 +88,69 @@ def generate_json(prompt: str, schema: dict[str, Any], *, temperature: float = 0
     raise ExternalServiceError(f"Gemini không trả được kết quả ở mọi model: {loi_cuoi}")
 
 
+def chat(
+    system_instruction: str,
+    contents: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
+    *,
+    temperature: float = 0.4,
+) -> list[dict[str, Any]]:
+    """Một lượt hội thoại, trả các `parts` thô của model (text và/hoặc functionCall).
+
+    Giữ nguyên part gốc, kể cả `thoughtSignature` của Gemini 3.x: khi gửi lại lượt functionResponse
+    phải đưa nguyên các part này vào `contents`, thiếu thì API trả 400.
+    Thử lần lượt GEMINI_MODEL_CHAT, lỗi/timeout chuyển ngay model kế (không thử lại cùng model).
+    """
+    if not settings.GEMINI_API_KEY:
+        raise ExternalServiceError("Chưa cấu hình GEMINI_API_KEY", "GEMINI_NOT_CONFIGURED")
+
+    body: dict[str, Any] = {
+        "systemInstruction": {"parts": [{"text": system_instruction}]},
+        "contents": contents,
+        "generationConfig": {"temperature": temperature, "maxOutputTokens": settings.GEMINI_MAX_TOKEN_RA},
+    }
+    if tools:
+        body["tools"] = [{"functionDeclarations": tools}]
+    loi_cuoi = ""
+    for model in [m.strip() for m in settings.GEMINI_MODEL_CHAT.split(",") if m.strip()]:
+        try:
+            r = httpx.post(
+                _URL.format(model=model),
+                headers={"x-goog-api-key": settings.GEMINI_API_KEY},
+                json=body,
+                timeout=settings.CHAT_TIMEOUT_GIAY,
+            )
+        except httpx.HTTPError as e:
+            loi_cuoi = f"{model}: lỗi mạng/timeout ({type(e).__name__})"
+            logger.warning("Chat %s", loi_cuoi)
+            continue
+        if r.status_code != 200:
+            loi_cuoi = f"{model}: HTTP {r.status_code} {r.text[:150]}"
+            logger.warning("Chat %s", loi_cuoi)
+            continue
+        try:
+            parts = r.json()["candidates"][0]["content"]["parts"]
+        except (KeyError, IndexError, ValueError) as e:
+            loi_cuoi = f"{model}: dữ liệu không hợp lệ ({type(e).__name__})"
+            logger.warning("Chat %s", loi_cuoi)
+            continue
+        if parts:
+            return parts
+        loi_cuoi = f"{model}: trả về rỗng"
+        logger.warning("Chat %s", loi_cuoi)
+    # message đi thẳng tới người dùng; chi tiết từng model đã ghi log ở trên
+    raise ExternalServiceError("Trợ lý ảo đang bận, bạn thử lại sau ít phút nhé", "CHATBOT_KHONG_KHA_DUNG")
+
+
 def nhan_dien_anh(anh: bytes, mime: str, prompt: str, schema: dict[str, Any]) -> dict[str, Any]:
-    """Gửi ảnh + prompt, trả JSON. Thử lần lượt GEMINI_MODEL_SCAN, không chờ/thử lại cùng model:
+    """Gửi ảnh + prompt, trả JSON. Dùng chung model/timeout với chat (GEMINI_MODEL_CHAT), thử lần lượt, không chờ/thử lại cùng model:
     người dùng đang đợi nên lỗi hay timeout là chuyển ngay sang model kế."""
     if not settings.GEMINI_API_KEY:
         raise ExternalServiceError("Chưa cấu hình GEMINI_API_KEY", "GEMINI_NOT_CONFIGURED")
 
     parts = [{"inline_data": {"mime_type": mime, "data": base64.b64encode(anh).decode()}}, {"text": prompt}]
     loi_cuoi = ""
-    for model in [m.strip() for m in settings.GEMINI_MODEL_SCAN.split(",") if m.strip()]:
+    for model in [m.strip() for m in settings.GEMINI_MODEL_CHAT.split(",") if m.strip()]:
         config: dict[str, Any] = {"temperature": 0.1}
         if not model.startswith("gemma"):
             # Gemma không nhận responseSchema -> chỉ dựa vào prompt rồi tự tách JSON
@@ -106,7 +160,7 @@ def nhan_dien_anh(anh: bytes, mime: str, prompt: str, schema: dict[str, Any]) ->
                 _URL.format(model=model),
                 headers={"x-goog-api-key": settings.GEMINI_API_KEY},
                 json={"contents": [{"role": "user", "parts": parts}], "generationConfig": config},
-                timeout=settings.SCAN_TIMEOUT_GIAY,
+                timeout=settings.CHAT_TIMEOUT_GIAY,
             )
         except httpx.HTTPError as e:
             loi_cuoi = f"{model}: lỗi mạng/timeout ({type(e).__name__})"

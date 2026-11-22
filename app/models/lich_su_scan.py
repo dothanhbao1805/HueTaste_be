@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import TIMESTAMP, ForeignKey, Numeric, Text, func
+from sqlalchemy import TIMESTAMP, Boolean, ForeignKey, Numeric, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -29,3 +29,5 @@ class LichSuScan(Base):
     doTinCay: Mapped[Decimal | None] = mapped_column(Numeric(5, 4), nullable=True)
     ketQuaTho: Mapped[str | None] = mapped_column(Text, nullable=True)
     ngayTao: Mapped[datetime] = mapped_column(TIMESTAMP, nullable=False, server_default=func.now())
+    # Người dùng xóa khỏi lịch sử: dòng vẫn giữ để đếm giới hạn scan/ngày và cho admin thống kê.
+    daXoa: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("0"))

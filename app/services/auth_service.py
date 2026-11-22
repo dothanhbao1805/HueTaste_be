@@ -1,3 +1,4 @@
+import secrets
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
@@ -9,7 +10,7 @@ from app.core.exceptions import AppException, ConflictError, ForbiddenError, Una
 from app.models.nguoi_dung import NguoiDung
 from app.repositories import nguoi_dung_repo, token_repo
 from app.schemas.auth import TokenOut
-from app.services import email_service
+from app.services import email_service, google_service
 
 
 def _build_tokens(user: NguoiDung) -> TokenOut:
@@ -44,6 +45,31 @@ def login(db: Session, *, email: str, mat_khau: str, require_admin: bool = False
         raise ForbiddenError("Tài khoản đã bị khóa", "ACCOUNT_BLOCKED")
     if require_admin and user.vaiTro != VaiTro.ADMIN.value:
         raise ForbiddenError("Tài khoản không có quyền quản trị", "NOT_ADMIN")
+    return _build_tokens(user)
+
+
+def login_google(db: Session, *, id_token: str) -> TokenOut:
+    """Đăng nhập Google: định danh theo email đã xác minh; chưa có thì tạo user (không đổi schema DB)."""
+    info = google_service.xac_thuc_id_token(id_token)
+    email = info["email"].lower()
+    user = nguoi_dung_repo.get_by_email(db, email)
+    if user:
+        if user.trangThai != TrangThaiNguoiDung.ACTIVE.value:
+            raise ForbiddenError("Tài khoản đã bị khóa", "ACCOUNT_BLOCKED")
+        if not user.anhDaiDien and info.get("picture"):
+            user.anhDaiDien = info["picture"]
+    else:
+        user = nguoi_dung_repo.create(
+            db,
+            email=email,
+            # Cột NOT NULL: mật khẩu ngẫu nhiên không ai biết (muốn dùng mật khẩu thì "quên mật khẩu")
+            matKhauMaHoa=security.hash_password(secrets.token_urlsafe(32)),
+            hoTen=(info.get("name") or email.split("@")[0]).strip()[:150],
+            anhDaiDien=info.get("picture") or None,
+            vaiTro=VaiTro.USER.value,
+            trangThai=TrangThaiNguoiDung.ACTIVE.value,
+        )
+    db.commit()
     return _build_tokens(user)
 
 

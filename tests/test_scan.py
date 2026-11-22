@@ -171,6 +171,48 @@ def test_lich_su_va_ket_qua_chi_cua_minh(client, db_session, user_token, moi_tru
     assert client.get("/api/v1/users/me/lich-su-scan", headers=khac).json()["total"] == 0
 
 
+def test_lich_su_loc_xoa_va_khoi_phuc(client, db_session, user_token, moi_truong, monkeypatch):
+    tao_du_lieu(db_session)
+    h = auth_header(user_token)
+    ls = "/api/v1/users/me/lich-su-scan"
+    moi_truong["kq"] = _kq("Bún bò Huế")
+    id_bun_bo = _scan(client, user_token).json()["idLichSuScan"]
+    moi_truong["kq"] = _kq("KHAC", "Pizza", la_hue=False)
+    _scan(client, user_token)
+    moi_truong["kq"] = _kq(la_mon_an=False, ten_that="Con mèo")
+    _scan(client, user_token)  # không phải món ăn: không hiện trong lịch sử
+
+    tat_ca = client.get(ls, headers=h).json()
+    assert tat_ca["total"] == 2 and [i["tenMonNhanDien"] for i in tat_ca["items"]] == ["Pizza", "Bún bò Huế"]
+    pizza, bun_bo = tat_ca["items"]
+    assert pizza["trangThai"] == "KHONG_LUU" and not pizza["laMonDacTrungHue"] and not pizza["daLuu"]
+    assert bun_bo["trangThai"] == "CO_TRONG_HE_THONG" and bun_bo["moTaNgan"] == "Giới thiệu Bún bò Huế"
+
+    dac_san = client.get(ls, params={"loc": "dac_san"}, headers=h).json()["items"]
+    assert [i["tenMonNhanDien"] for i in dac_san] == ["Bún bò Huế"]
+    assert client.get(ls, params={"loc": "dang_cap_nhat"}, headers=h).json()["total"] == 0
+    assert client.get(ls, params={"loc": "da_luu"}, headers=h).json()["total"] == 0
+    client.post("/api/v1/users/me/yeu-thich", json={"idMonAn": bun_bo["idMonAn"]}, headers=h)
+    assert client.get(ls, params={"loc": "da_luu"}, headers=h).json()["items"][0]["daLuu"] is True
+    assert client.get(ls, params={"loc": "sai"}, headers=h).status_code == 422
+    assert client.get(ls, params={"size": 1, "page": 2}, headers=h).json()["items"][0]["tenMonNhanDien"] == "Bún bò Huế"
+
+    assert client.delete(f"{ls}/{id_bun_bo}", headers=h).status_code == 200
+    assert client.get(ls, headers=h).json()["total"] == 1
+    assert client.get(f"{URL}/{id_bun_bo}", headers=h).status_code == 404
+    # lượt đã xóa vẫn tính vào giới hạn trong ngày
+    monkeypatch.setattr(settings, "SCAN_TOI_DA_MOI_NGAY", 3)
+    assert _scan(client, user_token).status_code == 429
+
+    assert client.post(f"{ls}/{id_bun_bo}/khoi-phuc", headers=h).status_code == 200
+    assert client.get(ls, headers=h).json()["total"] == 2
+
+    r2 = client.post("/api/v1/auth/register", json={"email": "c@test.com", "matKhau": "password123", "hoTen": "C"})
+    khac = auth_header(r2.json()["accessToken"])
+    assert client.delete(f"{ls}/{id_bun_bo}", headers=khac).status_code == 404
+    assert client.post(f"{ls}/{id_bun_bo}/khoi-phuc", headers=khac).status_code == 404
+
+
 def test_scan_model_loi_het(client, user_token, moi_truong, monkeypatch):
     from app.core.exceptions import ExternalServiceError
 
@@ -199,7 +241,7 @@ def _tra_loi(text):
 
 def test_nhan_dien_anh_chuyen_model_khi_loi(monkeypatch):
     monkeypatch.setattr(settings, "GEMINI_API_KEY", "k")
-    monkeypatch.setattr(settings, "GEMINI_MODEL_SCAN", "m1,m2,gemma-x")
+    monkeypatch.setattr(settings, "GEMINI_MODEL_CHAT", "m1,m2,gemma-x")
     goi = []
 
     def fake_post(url, headers, json, timeout):
@@ -219,7 +261,7 @@ def test_nhan_dien_anh_chuyen_model_khi_loi(monkeypatch):
 
 def test_nhan_dien_anh_het_model(monkeypatch):
     monkeypatch.setattr(settings, "GEMINI_API_KEY", "k")
-    monkeypatch.setattr(settings, "GEMINI_MODEL_SCAN", "m1")
+    monkeypatch.setattr(settings, "GEMINI_MODEL_CHAT", "m1")
     monkeypatch.setattr(httpx, "post", lambda *a, **k: _tra_loi("không có json"))
     with pytest.raises(Exception) as e:
         gemini_service.nhan_dien_anh(JPG, "image/jpeg", "p", {})

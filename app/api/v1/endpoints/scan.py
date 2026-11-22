@@ -5,8 +5,8 @@ from fastapi import APIRouter, BackgroundTasks, Query, Request, UploadFile
 
 from app.api.deps import CurrentUser, DbSession
 from app.core.config import settings
-from app.schemas.common import Page
-from app.schemas.scan import LichSuScanOut, ScanOut
+from app.schemas.common import Message, Page
+from app.schemas.scan import LichSuScanOut, LocLichSuScan, ScanOut
 from app.services import scan_service
 
 router = APIRouter(tags=["Scan món ăn"])
@@ -32,5 +32,19 @@ def lich_su_scan(
     db: DbSession,
     page: Annotated[int, Query(ge=1)] = 1,
     size: Annotated[int, Query(ge=1, le=100)] = 20,
+    loc: LocLichSuScan = LocLichSuScan.TAT_CA,
 ):
-    return scan_service.lich_su(db, user, page, size, str(request.base_url))
+    return scan_service.lich_su(db, user, page, size, str(request.base_url), loc)
+
+
+@router.delete("/users/me/lich-su-scan/{id_lich_su_scan}", response_model=Message)
+def xoa_lich_su_scan(id_lich_su_scan: uuid.UUID, user: CurrentUser, db: DbSession):
+    """Ẩn lượt scan khỏi lịch sử; vẫn tính vào giới hạn scan trong ngày. Hoàn tác bằng `.../khoi-phuc`."""
+    scan_service.dat_da_xoa(db, user, id_lich_su_scan, True)
+    return Message(message="Đã xóa khỏi lịch sử scan")
+
+
+@router.post("/users/me/lich-su-scan/{id_lich_su_scan}/khoi-phuc", response_model=Message)
+def khoi_phuc_lich_su_scan(id_lich_su_scan: uuid.UUID, user: CurrentUser, db: DbSession):
+    scan_service.dat_da_xoa(db, user, id_lich_su_scan, False)
+    return Message(message="Đã khôi phục lượt scan")

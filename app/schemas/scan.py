@@ -27,11 +27,22 @@ class ScanOut(BaseModel):
     monTuongTu: list[MonAnOut] = []
 
 
+class LocLichSuScan(StrEnum):
+    TAT_CA = "tat_ca"
+    DAC_SAN = "dac_san"  # món đặc trưng Huế
+    DANG_CAP_NHAT = "dang_cap_nhat"  # món Huế chưa vào danh mục chính thức (DANG_CAP_NHAT hoặc CHUA_XAC_MINH)
+    DA_LUU = "da_luu"  # món nằm trong yêu thích
+
+
 class LichSuScanOut(BaseModel):
     idLichSuScan: uuid.UUID
+    trangThai: TrangThaiScan
     duongDanAnh: str
     tenMonNhanDien: str | None = None
     doTinCay: float | None = None
+    moTaNgan: str | None = None
+    laMonDacTrungHue: bool
+    daLuu: bool
     idMonAn: uuid.UUID | None = None
     ngayTao: datetime
 

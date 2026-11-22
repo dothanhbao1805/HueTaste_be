@@ -41,7 +41,9 @@
 ### Nhiều ảnh cho món/quán (Serper Images)
 - `serper_service.tim_anh` gọi `POST https://google.serper.dev/images`; `chuan_hoa_anh` → `{url, thumbnail, nguon, tieuDe, rong, cao}`. Ảnh lưu ở bảng `AnhMonAn` / `AnhDiaDiem` (migration 0004, unique `(idMonAn|idDiaDiem, urlHash)` với `urlHash = sha256(url)`). `MonAn.hinhAnh` / `DiaDiem.hinhAnh` vẫn là ảnh bìa; nếu trống thì lấy ảnh đầu tiên của gallery.
 - Món: `_luu_anh_mon` chạy ngay sau khi món `active` được lưu (`_xu_ly_ung_vien`), sau bước tìm quán (`thu_thap_dia_diem`, cho món vừa được Serper xác minh) và trong `lam_giau_mon` (món từ scan). Từ khoá `"<tên món> Huế món ăn"`. Quán: `_luu_anh_quan` chạy sau `_luu_quan` trong `_tim_quan_cho_mon`; thêm thumbnail Maps rồi 1 lượt Serper Images `"<tên quán> <địa chỉ>"`.
-- Lọc (`_them_anh`): URL http(s), `imageWidth` ≥ `THU_THAP_ANH_RONG_TOI_THIEU` (400), tiêu đề ảnh phải nhắc đến tên món/quán (`ten_mon_trong_ten_quan`), bỏ URL trùng. Tối đa `THU_THAP_SO_ANH_MON` (6) / `THU_THAP_SO_ANH_QUAN` (5).
+- Lọc (`_them_anh`): URL https, `imageWidth` ≥ `THU_THAP_ANH_RONG_TOI_THIEU` (400), tiêu đề ảnh phải nhắc đến tên món/quán (`ten_mon_trong_ten_quan`), bỏ URL trùng, và tải thử được. Tối đa `THU_THAP_SO_ANH_MON` (6) / `THU_THAP_SO_ANH_QUAN` (5).
+- Tải thử (`kiem_tra_anh_service.kiem_tra` → `ok`/`hong`/`tam_thoi`): GET bằng User-Agent của app (`okhttp/4.12.0`), đọc magic bytes (JPEG/PNG/WebP/GIF). Áp dụng cho cả ảnh gallery, ảnh Wikipedia và thumbnail Maps. Lý do: Wikimedia trả 403 với UA OkHttp, `lookaside.fbsbx.com` trả 200 kèm HTML. Vì vậy ảnh bìa món thực tế thường là ảnh Serper đầu tiên (`_dat_anh_bia`). Test đã có fixture autouse mock hàm này trong `tests/conftest.py`.
+- Dọn dữ liệu cũ: `python -m scripts.don_anh_hong` (chỉ thống kê), thêm `--ap-dung` để xoá ảnh `hong`, tìm bổ sung nếu còn dưới 2 ảnh và thay ảnh bìa hỏng. Ảnh `tam_thoi` được giữ.
 - Tiết kiệm quota: món/quán đã có ≥ 2 ảnh thì không gọi lại. Tắt hẳn bằng `THU_THAP_ANH_BAT=false`. Lỗi tìm ảnh (kể cả thiếu `SERPER_API_KEY`) chỉ ghi log, không làm hỏng việc lưu món/quán.
 - Thống kê thêm `anhMon` (trong `monAn` và `diaDiem`) và `anhQuan`. API chi tiết món (`GET /mon-an/{id}`) và quán (`GET /dia-diem/{id}`) trả thêm `anh: [{url, urlThumbnail, nguon}]` (món: ảnh bìa đứng đầu); danh sách vẫn chỉ trả ảnh bìa.
 
@@ -92,7 +94,7 @@ Muốn chỉnh trọng số thì sửa `TRONG_SO_MON` / `TRONG_SO_QUAN`. Mọi h
 ## Scan ảnh món `POST /api/v1/scan`
 `app/services/scan_service.py`. Ảnh lưu qua `luu_tru_service.luu_anh(..., "scan")`, mỗi lượt ghi 1 dòng `LichSuScan` (`ketQuaTho` = JSON gốc của model).
 
-**Model vision** (`gemini_service.nhan_dien_anh`): thử lần lượt `GEMINI_MODEL_SCAN` (mặc định `gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemma-4-26b-a4b-it`, chọn theo benchmark ảnh món Huế với key free). Người dùng đang chờ nên không sleep/thử lại: timeout (`SCAN_TIMEOUT_GIAY`), 4xx/5xx hay JSON hỏng là chuyển ngay model kế. Gemma không nhận `responseSchema` nên chỉ dựa vào prompt rồi tách JSON bằng regex.
+**Model vision** (`gemini_service.nhan_dien_anh`): dùng chung model và timeout với chatbot: thử lần lượt `GEMINI_MODEL_CHAT`. Người dùng đang chờ nên không sleep/thử lại: timeout (`CHAT_TIMEOUT_GIAY`), 4xx/5xx hay JSON hỏng là chuyển ngay model kế. Gemma không nhận `responseSchema` nên chỉ dựa vào prompt rồi tách JSON bằng regex.
 
 **Prompt** gửi kèm tên mọi món chưa bị ẩn (active + unverified) và hỏi: có phải món ăn, chọn tên trong danh sách (hoặc `KHAC`), tên thật, **có phải món đặc trưng Huế**, danh mục, độ tin cậy, mô tả ngắn, tối đa 3 món gần giống. Backend so khớp thêm 1 lớp bằng `do_tuong_dong` ≥ 0.85 để không tạo trùng khi model viết lệch tên. `doTinCay` do model tự chấm (thường 0.95–1 kể cả khi sai), chỉ để tham khảo.
 

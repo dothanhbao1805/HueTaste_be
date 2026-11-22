@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from app.core.constants import LoaiThuThap
 from app.models import CheDoAn, DiaDiem, MonAn, MonAnDiaDiem, MonAnSoThich, NguyenLieu, SoThich
 from app.repositories import anh_repo
-from app.services import llm_service, serper_service, thu_thap_service, wikipedia_service
+from app.services import kiem_tra_anh_service, llm_service, serper_service, thu_thap_service, wikipedia_service
 
 WIKI = {
     "Bún bò Huế": {"pageid": 1, "extract": "Bún bò Huế là đặc sản của Huế, nước dùng cay nồng."},
@@ -296,6 +296,115 @@ def test_tat_thu_thap_anh(db_session, gia_lap, monkeypatch):
     gia_lap["danh_sach"] = [{"tenMon": "Bún bò Huế", "danhMuc": "Bún - Bánh canh - Mì"}]
     thu_thap_service.thu_thap_mon_an(db_session, 5)
     assert gia_lap["tim_anh"] == []
+
+
+def _gia_lap_kiem_tra(monkeypatch, **ket_qua_theo_url):
+    """Mặc định ảnh tốt; khoá là URL trong dict `ket_qua`."""
+    ket_qua = ket_qua_theo_url["ket_qua"]
+    monkeypatch.setattr(kiem_tra_anh_service, "kiem_tra", lambda url: ket_qua.get(url, kiem_tra_anh_service.OK))
+
+
+_KHOA_ANH_MON = "Bún bò Huế món ăn"
+_ANH_WIKI = "https://img/x.jpg"
+_MON_BUN_BO = [{"tenMon": "Bún bò Huế", "danhMuc": "Bún - Bánh canh - Mì"}]
+
+
+def _url_gallery(db, mon):
+    return [a.url for a in anh_repo.list_mon(db, mon.idMonAn)]
+
+
+def test_bo_qua_anh_app_khong_tai_duoc(db_session, gia_lap, monkeypatch):
+    _gia_lap_kiem_tra(monkeypatch, ket_qua={"https://a/hong.jpg": kiem_tra_anh_service.HONG})
+    gia_lap["danh_sach"] = _MON_BUN_BO
+    gia_lap["anh"] = {
+        _KHOA_ANH_MON: [
+            _anh("https://a/hong.jpg", "Bún bò Huế"),
+            _anh("http://a/cleartext.jpg", "Bún bò Huế"),
+            _anh("https://a/tot.jpg", "Bún bò Huế"),
+        ]
+    }
+    thu_thap_service.thu_thap_mon_an(db_session, 5)
+    assert _url_gallery(db_session, db_session.scalar(select(MonAn))) == ["https://a/tot.jpg"]
+
+
+def test_anh_wikipedia_hong_thi_lay_bia_tu_gallery(db_session, gia_lap, monkeypatch):
+    _gia_lap_kiem_tra(monkeypatch, ket_qua={_ANH_WIKI: kiem_tra_anh_service.HONG})
+    gia_lap["danh_sach"] = _MON_BUN_BO
+    gia_lap["anh"] = {_KHOA_ANH_MON: [_anh("https://a/1.jpg", "Bún bò Huế")]}
+    thu_thap_service.thu_thap_mon_an(db_session, 5)
+    assert db_session.scalar(select(MonAn)).hinhAnh == "https://a/1.jpg"
+
+
+def test_da_du_anh_van_dien_bia_con_trong_ma_khong_ton_serper(db_session, gia_lap, monkeypatch):
+    gia_lap["danh_sach"] = _MON_BUN_BO
+    gia_lap["anh"] = {_KHOA_ANH_MON: [_anh("https://a/1.jpg", "Bún bò Huế"), _anh("https://a/2.jpg", "Bún bò Huế")]}
+    thu_thap_service.thu_thap_mon_an(db_session, 5)
+    mon = db_session.scalar(select(MonAn))
+    mon.hinhAnh = None
+    db_session.commit()
+    so_lan = len(gia_lap["tim_anh"])
+
+    assert thu_thap_service._luu_anh_mon(db_session, mon) == 0
+    assert mon.hinhAnh == "https://a/1.jpg"
+    assert len(gia_lap["tim_anh"]) == so_lan
+
+
+def test_anh_maps_hong_khong_duoc_luu(db_session, gia_lap, monkeypatch):
+    anh_maps = "https://lh5.googleusercontent.com/p1"
+    _gia_lap_kiem_tra(monkeypatch, ket_qua={anh_maps: kiem_tra_anh_service.HONG})
+    gia_lap["danh_sach"] = _MON_BUN_BO
+    thu_thap_service.thu_thap_mon_an(db_session, 5)
+    gia_lap["places"] = {"Bún bò Huế": [_place("p1", "Bún bò Huế O Phượng")]}
+    gia_lap["anh"] = {"Bún bò Huế O Phượng Huế": [_anh("https://q/1.jpg", "Bún bò Huế O Phượng")]}
+    thu_thap_service.thu_thap_dia_diem(db_session, 8)
+    dd = db_session.scalar(select(DiaDiem))
+    assert [a.url for a in anh_repo.list_dia_diem(db_session, dd.idDiaDiem)] == ["https://q/1.jpg"]
+    assert dd.hinhAnh == "https://q/1.jpg"
+
+
+@pytest.fixture()
+def mon_co_anh_hong(db_session, gia_lap, monkeypatch):
+    """Món có bìa hỏng, gallery gồm 1 ảnh hỏng và 1 ảnh lỗi tạm thời."""
+    gia_lap["danh_sach"] = _MON_BUN_BO
+    ds = [_anh("https://a/hong.jpg", "Bún bò Huế"), _anh("https://a/tam.jpg", "Bún bò Huế")]
+    gia_lap["anh"] = {_KHOA_ANH_MON: ds}
+    thu_thap_service.thu_thap_mon_an(db_session, 5)
+    gia_lap["anh"][_KHOA_ANH_MON] = [*ds, _anh("https://a/moi.jpg", "Bún bò Huế")]
+    _gia_lap_kiem_tra(
+        monkeypatch,
+        ket_qua={
+            _ANH_WIKI: kiem_tra_anh_service.HONG,
+            "https://a/hong.jpg": kiem_tra_anh_service.HONG,
+            "https://a/tam.jpg": kiem_tra_anh_service.TAM_THOI,
+        },
+    )
+    return db_session.scalar(select(MonAn))
+
+
+def test_don_anh_hong_mac_dinh_khong_doi_du_lieu(db_session, gia_lap, mon_co_anh_hong):
+    so_lan = len(gia_lap["tim_anh"])
+    tk = thu_thap_service.don_anh_hong(db_session)
+    assert (tk["anhDaXet"], tk["anhHong"], tk["biaHong"], tk["canBoSung"]) == (2, 1, 1, 1)
+    assert mon_co_anh_hong.hinhAnh == _ANH_WIKI
+    assert _url_gallery(db_session, mon_co_anh_hong) == ["https://a/hong.jpg", "https://a/tam.jpg"]
+    assert len(gia_lap["tim_anh"]) == so_lan
+
+
+def test_don_anh_hong_ap_dung(db_session, gia_lap, mon_co_anh_hong):
+    tk = thu_thap_service.don_anh_hong(db_session, ap_dung=True)
+    assert tk["anhBoSung"] == 1 and tk["biaTrong"] == 0
+    # ảnh lỗi tạm thời được giữ, ảnh hỏng không bị thêm lại khi tìm bổ sung
+    assert _url_gallery(db_session, mon_co_anh_hong) == ["https://a/tam.jpg", "https://a/moi.jpg"]
+    assert mon_co_anh_hong.hinhAnh == "https://a/tam.jpg"
+
+
+def test_don_anh_hong_giu_bia_loi_tam_thoi(db_session, gia_lap, monkeypatch):
+    gia_lap["danh_sach"] = _MON_BUN_BO
+    thu_thap_service.thu_thap_mon_an(db_session, 5)
+    _gia_lap_kiem_tra(monkeypatch, ket_qua={_ANH_WIKI: kiem_tra_anh_service.TAM_THOI})
+    tk = thu_thap_service.don_anh_hong(db_session, ap_dung=True)
+    assert tk["biaHong"] == 0
+    assert db_session.scalar(select(MonAn)).hinhAnh == _ANH_WIKI
 
 
 def test_chuan_hoa_anh_serper():

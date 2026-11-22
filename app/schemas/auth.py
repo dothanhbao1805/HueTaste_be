@@ -14,6 +14,10 @@ class DangNhap(BaseModel):
     matKhau: str
 
 
+class GoogleLogin(BaseModel):
+    idToken: str
+
+
 class RefreshRequest(BaseModel):
     refreshToken: str
 

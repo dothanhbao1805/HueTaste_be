@@ -81,6 +81,13 @@ class MonAnOut(BaseModel):
     _gia = field_validator("giaThamKhaoTu", "giaThamKhaoDen", mode="before")(_so_nguyen)
 
 
+class MonAnTimKiemOut(MonAnOut):
+    """Kết quả GET /mon-an: thêm số quán đang bán và món có là món đặc trưng của ít nhất một quán."""
+
+    soQuan: int = 0
+    laMonTieuBieu: bool = False
+
+
 class NguyenLieuItemOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -112,6 +119,8 @@ class DiaDiemOut(BaseModel):
     diemTrungBinh: float | None = None
     anhUrl: str | None = None
     khoangCachKm: float | None = None
+    # co_do | bo_bac | bo_nam, tính từ tọa độ (app.core.geo.khu_vuc)
+    khuVuc: str | None = None
 
     _thuc = field_validator("viDo", "kinhDo", "diemTrungBinh", mode="before")(_so_thuc)
 

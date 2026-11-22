@@ -15,6 +15,10 @@ def get_by_id(db: Session, id_dia_diem: uuid.UUID) -> DiaDiem | None:
     return db.get(DiaDiem, id_dia_diem)
 
 
+def list_tat_ca(db: Session) -> list[DiaDiem]:
+    return list(db.scalars(select(DiaDiem)).all())
+
+
 def get_by_place_id(db: Session, place_id: str) -> DiaDiem | None:
     return db.scalar(select(DiaDiem).where(DiaDiem.maGooglePlace == place_id))
 
@@ -59,6 +63,16 @@ def search(
             DiaDiem.viDo.between(vi_min, vi_max), DiaDiem.kinhDo.between(kinh_min, kinh_max)
         )
     stmt = stmt.order_by(DiaDiem.diemTrungBinh.desc(), DiaDiem.tenDiaDiem).limit(gioi_han)
+    return list(db.scalars(stmt).all())
+
+
+def list_co_diem(db: Session, *, gioi_han: int) -> list[DiaDiem]:
+    stmt = (
+        select(DiaDiem)
+        .where(DiaDiem.trangThai == _ACTIVE, DiaDiem.diemTrungBinh.is_not(None))
+        .order_by(DiaDiem.diemTrungBinh.desc(), DiaDiem.tenDiaDiem)
+        .limit(gioi_han)
+    )
     return list(db.scalars(stmt).all())
 
 

@@ -26,17 +26,15 @@ def dem_tu(db: Session, id_nguoi_dung: uuid.UUID, tu: datetime) -> int:
     )
 
 
-def list_cua_user(db: Session, id_nguoi_dung: uuid.UUID, page: int, size: int) -> tuple[list[LichSuScan], int]:
-    dieu_kien = LichSuScan.idNguoiDung == id_nguoi_dung
-    total = db.scalar(select(func.count()).select_from(LichSuScan).where(dieu_kien))
-    items = db.scalars(
-        select(LichSuScan)
-        .where(dieu_kien)
-        .order_by(LichSuScan.ngayTao.desc())
-        .offset((page - 1) * size)
-        .limit(size)
-    ).all()
-    return list(items), total
+def list_cua_user(db: Session, id_nguoi_dung: uuid.UUID) -> list[LichSuScan]:
+    """Các lượt scan chưa bị người dùng xóa, mới nhất trước."""
+    return list(
+        db.scalars(
+            select(LichSuScan)
+            .where(LichSuScan.idNguoiDung == id_nguoi_dung, LichSuScan.daXoa.is_(False))
+            .order_by(LichSuScan.ngayTao.desc())
+        ).all()
+    )
 
 
 def list_khong_gan_mon(db: Session) -> list[LichSuScan]:

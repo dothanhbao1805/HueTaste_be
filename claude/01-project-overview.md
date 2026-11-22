@@ -13,7 +13,7 @@
 
 ## Trạng thái hiện tại
 Models: đủ 24 bảng DB `huetaste` (+ migration 0002 chống trùng). Đã làm:
-- Auth: đăng ký, đăng nhập user/admin, refresh token, quên/đặt lại mật khẩu; hồ sơ, đổi mật khẩu.
+- Auth: đăng ký, đăng nhập user/admin, đăng nhập Google (`POST /auth/google`, không đổi schema: user Google lưu mật khẩu ngẫu nhiên, ghép theo email), refresh token, quên/đặt lại mật khẩu; hồ sơ, đổi mật khẩu.
 - Admin: quản lý người dùng (tìm, lọc, phân trang, khóa/mở); kích hoạt thu thập dữ liệu.
 - Pipeline dữ liệu tự động (LLM Groq/Gemini → Wikipedia → Serper) + worker định kỳ, chống trùng 4 lớp.
 - Tra cứu: danh mục, món ăn (tên không dấu, nguyên liệu, chi tiết), địa điểm (theo khoảng cách, chi tiết).
@@ -27,4 +27,4 @@ Models: đủ 24 bảng DB `huetaste` (+ migration 0002 chống trùng). Đã l�
 - Báo cáo quán (kèm món sai), admin duyệt từng món: `VI_PHAM` gỡ món khỏi quán (pipeline không gắn lại), có thể ẩn quán.
 - Thống kê admin: tổng quan, lượt gợi ý theo ngày, top món được gợi ý.
 
-**Chưa làm:** chatbot (CuocTroChuyen, TinNhan), đổi ngôn ngữ.
+**Đã làm thêm:** chatbot (CuocTroChuyen, TinNhan) – xem [09-chatbot.md](09-chatbot.md). **Chưa làm:** đổi ngôn ngữ.
