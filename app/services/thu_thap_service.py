@@ -793,6 +793,29 @@ def trang_thai(db: Session) -> TrangThaiThuThapOut:
 # ---------------------------------------------------------------- món mới từ scan ảnh
 
 
+def _bao_mon_scan(db: Session, mon: MonAn) -> None:
+    """Món vừa được xác minh: báo cho những ai đã scan nó (lượt chưa xóa khỏi lịch sử)."""
+    from sqlalchemy import select
+
+    from app.core.constants import LoaiThongBao
+    from app.models.lich_su_scan import LichSuScan
+    from app.services import thong_bao_service
+
+    ids = db.scalars(
+        select(LichSuScan.idNguoiDung).where(LichSuScan.idMonAn == mon.idMonAn, LichSuScan.daXoa.is_(False)).distinct()
+    )
+    for id_nguoi_dung in ids.all():
+        thong_bao_service.tao(
+            db,
+            id_nguoi_dung,
+            LoaiThongBao.MON_SCAN,
+            f"mon_scan:{mon.idMonAn}",
+            f"Đã có thông tin về {mon.tenMon}",
+            "Món bạn đã quét vừa được bổ sung mô tả và quán bán ở Huế. Xem ngay!",
+            idMonAn=mon.idMonAn,
+        )
+
+
 def lam_giau_mon(id_mon: Any, session_factory: Callable[[], Session] | None = None) -> None:
     """Chạy nền sau POST /scan: tìm hiểu 1 món Huế người dùng vừa scan (Wikipedia, tag, quán).
 
@@ -820,6 +843,8 @@ def lam_giau_mon(id_mon: Any, session_factory: Callable[[], Session] | None = No
                 if mon.trangThai == TrangThaiNoiDung.UNVERIFIED.value and co_quan:
                     mon.trangThai = TrangThaiNoiDung.ACTIVE.value
                 thong_ke["anhMon"] += _luu_anh_mon_an_toan(db, mon)
+                if mon.trangThai == TrangThaiNoiDung.ACTIVE.value:
+                    _bao_mon_scan(db, mon)
                 db.commit()
                 logger.info("Làm giàu món scan '%s': %s, quán %s", mon.tenMon, mon.trangThai, thong_ke)
             except Exception:

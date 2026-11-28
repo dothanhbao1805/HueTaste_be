@@ -16,6 +16,8 @@
 | POST | /auth/google (body `{idToken}`; xác thực qua `google_service`, tìm/tạo user theo email, cần `GOOGLE_CLIENT_ID`) | public |
 | POST | /auth/forgot-password `{email}` (gửi OTP 6 số), /auth/verify-otp `{email, otp}` (kiểm tra, không dùng mã), /auth/reset-password `{email, otp, matKhauMoi}` | public |
 | GET, PATCH | /users/me | user |
+| GET | /users/me/thong-bao (page, size; tạo luôn thông báo theo giờ đã đến hạn), /users/me/thong-bao/chua-doc `{soChuaDoc}` | user |
+| POST | /users/me/thong-bao/{idThongBao}/da-doc, /users/me/thong-bao/da-doc-tat-ca | user |
 | POST | /users/me/change-password | user |
 | GET | /admin/users (q, vaiTro, trangThai, page, size), /admin/users/{idNguoiDung} | admin |
 | PATCH | /admin/users/{idNguoiDung}/status | admin |

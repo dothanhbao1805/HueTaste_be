@@ -15,6 +15,7 @@ from app.api.v1.endpoints import (
     goi_y,
     mon_an,
     scan,
+    thong_bao,
     tro_chuyen,
     uploads,
     users,
@@ -34,6 +35,7 @@ api_router.include_router(bao_cao.router)
 api_router.include_router(uploads.router)
 api_router.include_router(scan.router)
 api_router.include_router(tro_chuyen.router)
+api_router.include_router(thong_bao.router)
 api_router.include_router(admin_users.router)
 api_router.include_router(admin_danh_muc.router)
 api_router.include_router(admin_bao_cao.router)

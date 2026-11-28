@@ -4,7 +4,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
-from app.core.constants import KetQuaChiTietBaoCao, TrangThaiBaoCao, TrangThaiNoiDung
+from app.core.constants import KetQuaChiTietBaoCao, LoaiThongBao, TrangThaiBaoCao, TrangThaiNoiDung
 from app.core.exceptions import AppException, ConflictError, NotFoundError
 from app.models.bao_cao import BaoCao
 from app.models.nguoi_dung import NguoiDung
@@ -19,7 +19,7 @@ from app.schemas.bao_cao import (
     XuLyBaoCao,
 )
 from app.schemas.common import Page
-from app.services import dia_diem_service
+from app.services import dia_diem_service, thong_bao_service
 
 
 def _outs(db: Session, ds: list[BaoCao], la_admin: bool) -> list[BaoCaoOut]:
@@ -116,6 +116,30 @@ def xu_ly(db: Session, id_bao_cao: uuid.UUID, body: XuLyBaoCao) -> BaoCaoOut:
     bc.trangThai = TrangThaiBaoCao.DA_XU_LY.value
     bc.ketQuaXuLy = body.ketQuaXuLy
     bc.xuLyLuc = datetime.now()
+    _bao_ket_qua(db, bc, so_vi_pham=sum(kq == KetQuaChiTietBaoCao.VI_PHAM for kq in ket_qua.values()), an_quan=body.anQuan)
     db.commit()
     db.refresh(bc)
     return _outs(db, [bc], la_admin=True)[0]
+
+
+def _bao_ket_qua(db: Session, bc: BaoCao, *, so_vi_pham: int, an_quan: bool) -> None:
+    ten_quan = dia_diem_repo.get_by_id(db, bc.idDiaDiem).tenDiaDiem
+    if an_quan:
+        ket_qua = "Quán đã được ẩn khỏi HueTaste."
+    elif so_vi_pham:
+        ket_qua = f"Đã gỡ {so_vi_pham} món sai khỏi thực đơn của quán."
+    else:
+        ket_qua = "Không phát hiện thông tin sai."
+    noi_dung = f"{ten_quan}: {ket_qua}"
+    if bc.ketQuaXuLy:
+        noi_dung += f" Ghi chú: {bc.ketQuaXuLy}"
+    thong_bao_service.tao(
+        db,
+        bc.idNguoiDung,
+        LoaiThongBao.BAO_CAO,
+        f"bao_cao:{bc.idBaoCao}",
+        "Báo cáo của bạn đã được xử lý",
+        noi_dung,
+        idBaoCao=bc.idBaoCao,
+        idDiaDiem=bc.idDiaDiem,
+    )

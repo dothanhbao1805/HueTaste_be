@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import select
 
 from app.core.config import settings
-from app.models import LichSuScan, MonAn, MonAnDiaDiem
+from app.models import LichSuScan, MonAn, MonAnDiaDiem, ThongBao
 from app.services import gemini_service, scan_service, thu_thap_service
 from tests.conftest import auth_header
 from tests.du_lieu_mau import tao_du_lieu
@@ -92,6 +92,8 @@ def test_scan_mon_hue_moi_tim_hieu_nen_qua_wikipedia(client, db_session, user_to
     thu_thap_service.lam_giau_mon(mon.idMonAn)
     db_session.refresh(mon)
     assert mon.trangThai == "active" and mon.maWikipedia == 7
+    # người đã scan được báo món đã có thông tin
+    assert db_session.scalar(select(ThongBao.tieuDe).where(ThongBao.idMonAn == mon.idMonAn)) == "Đã có thông tin về Cơm hến"
     r = client.get(f"{URL}/{body['idLichSuScan']}", headers=auth_header(user_token))
     assert r.json()["trangThai"] == "CO_TRONG_HE_THONG"
     assert r.json()["monAn"]["diaDiem"][0]["diaDiem"]["tenDiaDiem"] == "Cơm hến Hoa Đông"

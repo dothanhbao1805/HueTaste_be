@@ -94,3 +94,16 @@ class KetQuaChiTietBaoCao(StrEnum):
 # Mã OTP đặt lại mật khẩu
 OTP_SO_LAN_SAI_TOI_DA = 5  # sai đủ số lần này thì mã bị hủy, phải gửi mã mới
 OTP_GUI_LAI_SAU_GIAY = 60  # chống spam email: gửi lại mã sớm hơn thì bỏ qua
+
+
+class LoaiThongBao(StrEnum):
+    BAO_CAO = "BAO_CAO"  # admin đã xử lý báo cáo của người dùng
+    MON_SCAN = "MON_SCAN"  # món người dùng đã scan vừa được bổ sung thông tin
+    NHAC_BUA_AN = "NHAC_BUA_AN"  # sắp đến giờ ăn đã đặt trong NhuCauTheoNgay
+    NGAY_RAM = "NGAY_RAM"  # mùng 1 / rằm âm lịch
+    THOI_TIET = "THOI_TIET"  # gợi ý món theo thời tiết, mỗi ngày 1 lần
+
+
+NHAC_BUA_AN_TRUOC_PHUT = 30
+GIO_GUI_NGAY_RAM = 6
+GIO_GUI_THOI_TIET = 7

@@ -20,4 +20,5 @@ Quy tắc cốt lõi:
 - Món scan không lưu (`/admin/scan/mon-khong-luu`): admin bỏ qua (cờ `LichSuScan.daBoQua`) hoặc thêm vào hệ thống (`/them` – tạo món `unverified` + làm giàu nền, gán các lượt scan cùng tên vào món).
 - Chatbot `/tro-chuyen` (`tro_chuyen_service`, Gemini function calling, model `GEMINI_MODEL_CHAT`): món/quán lấy từ DB qua tool, xem `claude/09-chatbot.md`.
 - Đăng nhập Google `POST /auth/google` (`google_service` kiểm ID token qua tokeninfo, `auth_service.login_google`): định danh theo email, không thêm cột DB; cần `GOOGLE_CLIENT_ID` (Web Client ID).
+- Thông báo `/users/me/thong-bao` (`thong_bao_service`, bảng `ThongBao`): báo cáo đã xử lý (`bao_cao_service.xu_ly`) và món scan được xác minh (`thu_thap_service._bao_mon_scan`) tạo ngay; nhắc bữa ăn (30 phút trước `gioAn`), ngày rằm/mùng 1 (từ 6h) và gợi ý theo thời tiết (từ 7h, 1 lần/ngày, gọi `goi_y`) tạo khi app hỏi (`tao_den_han`), `khoaChongTrung` chặn lặp. App tự hỏi định kỳ (không có FCM).
 - Chưa làm: đổi ngôn ngữ.
