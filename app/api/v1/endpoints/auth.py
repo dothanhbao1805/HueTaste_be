@@ -9,6 +9,7 @@ from app.schemas.auth import (
     QuenMatKhau,
     RefreshRequest,
     TokenOut,
+    XacThucOtp,
 )
 from app.schemas.common import Message
 from app.services import auth_service
@@ -44,10 +45,16 @@ def refresh(body: RefreshRequest, db: DbSession):
 @router.post("/forgot-password", response_model=Message)
 def forgot_password(body: QuenMatKhau, db: DbSession):
     auth_service.forgot_password(db, email=body.email)
-    return Message(message="Nếu email tồn tại, hướng dẫn đặt lại mật khẩu đã được gửi")
+    return Message(message="Nếu email tồn tại, mã xác nhận đã được gửi")
+
+
+@router.post("/verify-otp", response_model=Message)
+def verify_otp(body: XacThucOtp, db: DbSession):
+    auth_service.verify_reset_otp(db, email=body.email, otp=body.otp)
+    return Message(message="Mã xác nhận hợp lệ")
 
 
 @router.post("/reset-password", response_model=Message)
 def reset_password(body: DatLaiMatKhau, db: DbSession):
-    auth_service.reset_password(db, token=body.token, mat_khau_moi=body.matKhauMoi)
+    auth_service.reset_password(db, email=body.email, otp=body.otp, mat_khau_moi=body.matKhauMoi)
     return Message(message="Đặt lại mật khẩu thành công")

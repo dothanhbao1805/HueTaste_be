@@ -52,3 +52,22 @@ class MonScanKhongLuuOut(BaseModel):
     soLanScan: int
     soNguoiScan: int
     lanCuoi: datetime
+
+
+class BoQuaMonScan(BaseModel):
+    """Admin ẩn món khỏi danh sách scan không lưu (`boQua=False` để hiện lại)."""
+
+    tenMon: str = Field(min_length=1, max_length=255)
+    boQua: bool = True
+
+
+class ThemMonScan(BaseModel):
+    tenMon: str = Field(min_length=1, max_length=255)
+
+
+class MonScanDaThemOut(BaseModel):
+    idMonAn: uuid.UUID
+    tenMon: str
+    trangThai: str  # thường là unverified; chuyển active khi tìm hiểu nền xác minh được
+    daTonTai: bool  # True: món đã có sẵn trong DB, không tạo mới
+    soLuotScanDaGan: int

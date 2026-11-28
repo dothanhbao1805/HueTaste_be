@@ -29,5 +29,5 @@ copy .env.example .env          # sửa DATABASE_URL, SECRET_KEY
 ```
 
 - Test dùng SQLite in-memory (`tests/conftest.py`), không cần MySQL; `get_db` được override.
-- Chưa cấu hình `SMTP_HOST` thì email reset mật khẩu chỉ được log ra console (tìm `[DEV EMAIL]`) – lấy token ở đó để thử `/auth/reset-password`.
+- Chưa cấu hình `SMTP_HOST` thì email reset mật khẩu chỉ được log ra console (tìm `[DEV EMAIL]`) – lấy mã OTP 6 số ở đó để thử `/auth/verify-otp` và `/auth/reset-password`. Gửi mail thật qua Gmail: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER`/`SMTP_FROM` là địa chỉ Gmail, `SMTP_PASSWORD` là mật khẩu ứng dụng 16 ký tự.
 - Test chạy trên SQLite nên không bắt được lỗi riêng của MySQL; sau khi sửa model/migration hãy chạy thử `alembic upgrade head` trên MySQL thật.

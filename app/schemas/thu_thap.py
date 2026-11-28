@@ -1,9 +1,11 @@
+import uuid
 from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 from app.core.constants import LoaiThuThap
+from app.schemas.mon_an import DiaDiemChiTietOut, MonAnChiTietOut
 
 
 class YeuCauThuThap(BaseModel):
@@ -17,6 +19,41 @@ class LanThuThapOut(BaseModel):
     batDau: datetime
     ketThuc: datetime | None = None  # None khi đang chạy
     ketQua: dict[str, Any] | None = None  # {monAn: {...}, diaDiem: {...}, loi?: str} như thu_thap_service.chay
+
+
+class MonThuThapOut(BaseModel):
+    idMonAn: uuid.UUID
+    tenMon: str
+    hinhAnh: str | None = None
+    tenDanhMuc: str | None = None
+    trangThai: str  # active | unverified | hidden
+    moi: bool  # True: tạo mới trong lần chạy; False: món có sẵn được cập nhật/xác minh
+
+
+class QuanThuThapOut(BaseModel):
+    idDiaDiem: uuid.UUID
+    tenDiaDiem: str
+    diaChi: str | None = None
+    anhUrl: str | None = None
+    trangThai: str
+    moi: bool
+
+
+class KetQuaThuThapOut(BaseModel):
+    """Món/quán lần chạy gần nhất đã tạo mới hoặc cập nhật (mới trước, rồi theo tên)."""
+
+    monAn: list[MonThuThapOut] = []
+    diaDiem: list[QuanThuThapOut] = []
+
+
+class MonAnAdminChiTietOut(MonAnChiTietOut):
+    """Chi tiết món cho admin: xem được cả món unverified/hidden mà API công khai ẩn."""
+
+    trangThai: str
+
+
+class DiaDiemAdminChiTietOut(DiaDiemChiTietOut):
+    trangThai: str
 
 
 class TrangThaiThuThapOut(BaseModel):

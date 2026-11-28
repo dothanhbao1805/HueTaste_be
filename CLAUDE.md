@@ -17,6 +17,7 @@ Quy tắc cốt lõi:
 - Ảnh upload lưu ở `UPLOAD_DIR` qua `luu_tru_service.luu_anh`, phục vụ tại `/uploads/...`.
 - Báo cáo: món `VI_PHAM` bị gỡ khỏi quán (xóa `MonAnDiaDiem`), pipeline kiểm tra `bao_cao_repo.mon_bi_go` để không gắn lại; admin có thể ẩn quán.
 - Scan ảnh `POST /scan` (`scan_service`, dùng chung model/timeout với chatbot: `GEMINI_MODEL_CHAT`, `CHAT_TIMEOUT_GIAY`): món Huế chưa có -> tạo `unverified` + `thu_thap_service.lam_giau_mon` chạy nền; xem `claude/08-pipeline-va-goi-y.md`.
+- Món scan không lưu (`/admin/scan/mon-khong-luu`): admin bỏ qua (cờ `LichSuScan.daBoQua`) hoặc thêm vào hệ thống (`/them` – tạo món `unverified` + làm giàu nền, gán các lượt scan cùng tên vào món).
 - Chatbot `/tro-chuyen` (`tro_chuyen_service`, Gemini function calling, model `GEMINI_MODEL_CHAT`): món/quán lấy từ DB qua tool, xem `claude/09-chatbot.md`.
 - Đăng nhập Google `POST /auth/google` (`google_service` kiểm ID token qua tokeninfo, `auth_service.login_google`): định danh theo email, không thêm cột DB; cần `GOOGLE_CLIENT_ID` (Web Client ID).
 - Chưa làm: đổi ngôn ngữ.

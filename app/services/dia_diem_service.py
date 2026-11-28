@@ -100,7 +100,19 @@ def get_active(db: Session, id_dia_diem: uuid.UUID) -> DiaDiem:
 
 
 def get_chi_tiet(db: Session, id_dia_diem: uuid.UUID, user: NguoiDung | None = None) -> DiaDiemChiTietOut:
-    dd = get_active(db, id_dia_diem)
+    return _chi_tiet(db, get_active(db, id_dia_diem), user)
+
+
+def get_chi_tiet_admin(db: Session, id_dia_diem: uuid.UUID) -> dict:
+    """Chi tiết quán mọi trạng thái cho admin (kể cả hidden/unverified)."""
+    dd = dia_diem_repo.get_by_id(db, id_dia_diem)
+    if not dd:
+        raise NotFoundError("Không tìm thấy địa điểm", "DIA_DIEM_NOT_FOUND")
+    return {**_chi_tiet(db, dd, None).model_dump(), "trangThai": dd.trangThai}
+
+
+def _chi_tiet(db: Session, dd: DiaDiem, user: NguoiDung | None) -> DiaDiemChiTietOut:
+    id_dia_diem = dd.idDiaDiem
     return DiaDiemChiTietOut(
         **dia_diem_out(dd).model_dump(),
         maGooglePlace=dd.maGooglePlace,

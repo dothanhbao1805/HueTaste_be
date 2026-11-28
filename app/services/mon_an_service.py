@@ -67,8 +67,19 @@ def get_active(db: Session, id_mon: uuid.UUID) -> MonAn:
 
 
 def get_chi_tiet(db: Session, id_mon: uuid.UUID, user: NguoiDung | None = None) -> MonAnChiTietOut:
-    mon = get_active(db, id_mon)
+    return _chi_tiet(db, get_active(db, id_mon), user)
 
+
+def get_chi_tiet_admin(db: Session, id_mon: uuid.UUID) -> dict:
+    """Chi tiết món mọi trạng thái cho admin (kể cả unverified/hidden mà API công khai ẩn)."""
+    mon = mon_an_repo.get_by_id(db, id_mon)
+    if not mon:
+        raise NotFoundError("Không tìm thấy món ăn", "MON_AN_NOT_FOUND")
+    return {**_chi_tiet(db, mon, None).model_dump(), "trangThai": mon.trangThai}
+
+
+def _chi_tiet(db: Session, mon: MonAn, user: NguoiDung | None) -> MonAnChiTietOut:
+    id_mon = mon.idMonAn
     danh_muc = danh_muc_repo.get_by_id(db, mon.idDanhMucMonAn)
     nguyen_lieu = [
         NguyenLieuOut(

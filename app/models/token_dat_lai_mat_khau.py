@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import TIMESTAMP, Boolean, DateTime, ForeignKey, String, UniqueConstraint, func, text
+from sqlalchemy import TIMESTAMP, Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -11,7 +11,8 @@ from app.db.types import UUIDChar36
 class TokenDatLaiMatKhau(Base):
     """Bảng TokenDatLaiMatKhau (tài liệu mục II.2.2).
 
-    `maToken` lưu hash SHA-256 của token gửi qua email, không lưu token gốc.
+    `maToken` lưu hash SHA-256 của mã OTP gửi qua email (gắn id người dùng), không lưu mã gốc.
+    `soLanSai`: số lần nhập sai mã, đủ `OTP_SO_LAN_SAI_TOI_DA` thì mã bị hủy (migration 0008).
     """
 
     __tablename__ = "TokenDatLaiMatKhau"
@@ -32,4 +33,5 @@ class TokenDatLaiMatKhau(Base):
     daSuDung: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("0")
     )
+    soLanSai: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     ngayTao: Mapped[datetime] = mapped_column(TIMESTAMP, nullable=False, server_default=func.now())

@@ -33,6 +33,10 @@ class QuenMatKhau(BaseModel):
     email: EmailStr
 
 
-class DatLaiMatKhau(BaseModel):
-    token: str
+class XacThucOtp(BaseModel):
+    email: EmailStr
+    otp: str = Field(pattern=r"^\d{6}$", description="Mã 6 số gửi qua email")
+
+
+class DatLaiMatKhau(XacThucOtp):
     matKhauMoi: str = Field(min_length=8, max_length=128)

@@ -4,7 +4,8 @@
 `app/services/thu_thap_service.py`. Điểm vào chung là `chay(loai, so_mon)`, được gọi từ:
 - **Worker** `python -m scripts.worker [--chay-ngay]`: APScheduler, tiến trình riêng, không chạy chung uvicorn. Lịch đặt trong `.env`: `LICH_MON_AN` (mặc định 03:00 ngày 1 hằng tháng), `LICH_DIA_DIEM` (03:00 thứ Hai).
 - **CLI** `python -m scripts.thu_thap_du_lieu --mon-an --so-mon 20` hoặc `--dia-diem`.
-- **Admin** `POST /api/v1/admin/thu-thap` `{loai, soMon}`: chạy bằng BackgroundTasks, trả 202.
+- **Admin** `POST /api/v1/admin/thu-thap` `{loai, soMon}`: chạy bằng BackgroundTasks, trả 202; đang có lần chạy → 409 `THU_THAP_DANG_CHAY`; trạng thái ở `GET /admin/thu-thap/trang-thai`.
+  - **Giới hạn thời gian `THU_THAP_TOI_DA_PHUT`** (mặc định 5, 0 = tắt): chỉ lần chạy của admin (truyền `toi_da_phut` vào `chay`), tính cho cả lần chạy. `_het_gio(han_chot)` kiểm tra ở ranh giới lô món / món, nên vượt được vài chục giây (mỗi lần gọi dịch vụ ngoài tối đa `HTTP_TIMEOUT_GIAY`). Hết giờ: bước đó thêm `hetGio=1, daXuLy` vào thống kê (quán thêm `tongMon`), bước sau bị bỏ, `ketQua.hetGio=True`; dữ liệu đã lưu giữ nguyên. Worker/CLI không giới hạn.
 
 ### LLM (`app/services/llm_service.py`)
 - Thử lần lượt các nhà cung cấp; chưa có key thì bỏ qua, lỗi thì chuyển sang bên kế tiếp. Không có key nào → lỗi `LLM_NOT_CONFIGURED`.
@@ -32,6 +33,7 @@
 - Nguồn quán: **Serper** (`serper_service`), gọi `POST https://google.serper.dev/maps` với header `X-API-KEY: SERPER_API_KEY`. Đây là kết quả Google Maps qua bên thứ ba, không cần billing Google Cloud.
   - Serper không công bố schema chi tiết nên `chuan_hoa` parse mềm dẻo: id lấy `placeId` → `cid` → `fid` (lưu vào cột `maGooglePlace`); giờ mở cửa nhận dạng dict hoặc list; mức giá đếm ký hiệu lặp ("₫₫" → 2).
   - Kết quả chuẩn hoá thành dict `id, ten, diaChi, viDo, kinhDo, rating, mucGia, soDienThoai, gioMoCua, anh` rồi mới đưa vào `_luu_quan`.
+- Thứ tự món: `mon_an_repo.list_uu_tien_chua_co_quan` (món chưa gắn quán nào trước, rồi theo tên) để lần chạy bị giới hạn thời gian vẫn làm thêm phần mới, không lặp lại các món đầu bảng chữ cái.
 - Với mỗi món `active` **và `unverified`**, tìm `"<tên món> Huế"` (tên đã có "Huế" thì giữ nguyên) quanh tâm Huế (`HUE_VI_DO/KINH_DO`, zoom 14), rồi loại quán xa hơn `HUE_BAN_KINH_KM`. Mỗi món tốn 1 lượt Serper/tuần.
 - **Lớp xác minh thứ hai:** món `unverified` (thường là món Huế ít tài liệu, không có bài Wikipedia) chuyển `active` khi có ít nhất 1 quán trong bán kính Huế **mang tên món** (`ten_mon_trong_ten_quan`), thống kê ở `monXacMinh`. Chỉ "có kết quả" thì chưa đủ vì Google Maps luôn trả quán gần đó. Lớp này chỉ chứng minh món có thật; mô tả/tag vẫn do LLM viết nên có thể sai.
 - `ten_mon_trong_ten_quan`: so theo nguyên từ sau `chuan_hoa_ten`, bỏ đuôi "Huế" của tên món khi còn ≥ 2 từ ("Bánh ép Huế" khớp "Bánh ép Bà Đỏ", "Chè Huế" không rút thành "chè"). Dùng chung cho `laMonDacTrung` và cho món từ scan.
@@ -111,3 +113,5 @@ Muốn chỉnh trọng số thì sửa `TRONG_SO_MON` / `TRONG_SO_QUAN`. Mọi h
 App gọi `GET /scan/{id}` khi `DANG_CAP_NHAT`. Trạng thái "đang tìm hiểu" giữ trong bộ nhớ tiến trình (`scan_service._dang_lam_giau`), quá `SCAN_CHO_LAM_GIAU_GIAY` thì coi như xong → `CHUA_XAC_MINH`, nên background task chết giữa chừng app cũng không chờ mãi. Chạy uvicorn nhiều worker thì worker khác có thể trả `CHUA_XAC_MINH` sớm.
 
 Chống lạm dụng quota free: `SCAN_TOI_DA_MOI_NGAY` lượt/người/ngày (429 `SCAN_QUA_GIOI_HAN`). Admin xem món hay bị scan mà không lưu ở `GET /admin/scan/mon-khong-luu`.
+
+**Admin xử lý món scan không lưu** (`scan_service.dat_bo_qua` / `them_vao_he_thong`): *bỏ qua* chỉ bật cờ `LichSuScan.daBoQua` để ẩn khỏi danh sách; *thêm vào hệ thống* dùng lại `_tao_mon` + `_len_lich_lam_giau` nên món đi đúng luồng món Huế mới từ scan — tạo `unverified` rồi `lam_giau_mon`, và **có thể thành `active`** nếu Wikipedia xác minh được hoặc Serper có quán mang tên món (lưu ý: món này vốn bị model đánh giá không đặc trưng Huế). Các lượt scan cùng tên được gán `idMonAn` nên rời danh sách và hiện đúng món trong lịch sử của người dùng.

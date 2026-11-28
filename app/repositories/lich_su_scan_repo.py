@@ -37,6 +37,12 @@ def list_cua_user(db: Session, id_nguoi_dung: uuid.UUID) -> list[LichSuScan]:
     )
 
 
-def list_khong_gan_mon(db: Session) -> list[LichSuScan]:
-    """Các lượt scan không gắn món (món không đặc trưng Huế / không phải món ăn) – để admin thống kê."""
-    return list(db.scalars(select(LichSuScan).where(LichSuScan.idMonAn.is_(None))).all())
+def list_khong_gan_mon(db: Session, da_bo_qua: bool | None = False) -> list[LichSuScan]:
+    """Các lượt scan không gắn món (món không đặc trưng Huế / không phải món ăn) – để admin thống kê.
+
+    `da_bo_qua`: lọc theo cờ admin đã bỏ qua; `None` = lấy cả hai.
+    """
+    dieu_kien = [LichSuScan.idMonAn.is_(None)]
+    if da_bo_qua is not None:
+        dieu_kien.append(LichSuScan.daBoQua.is_(da_bo_qua))
+    return list(db.scalars(select(LichSuScan).where(*dieu_kien)).all())

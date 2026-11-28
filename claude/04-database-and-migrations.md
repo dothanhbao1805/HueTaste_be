@@ -23,9 +23,11 @@ Migration `0004`: bảng `AnhMonAn`, `AnhDiaDiem` (nhiều ảnh phụ cho món/
 
 Migration `0005`: `NhuCauTheoNgay.gioAn` (TIME, giờ dự định ăn bữa đó), `NhuCauTheoNgay.nguyenLieuTranh` (TEXT, CSV `idNguyenLieu` cần tránh; `nhu_cau_repo.ghep_ids/tach_ids`). Không thêm bảng: lọc món bằng `MonAnNguyenLieu`.
 
+Migration `0006`, `0007`: hai cờ boolean trên `LichSuScan`, đừng lẫn nhau. `daXoa` = người dùng xóa lượt scan khỏi lịch sử của chính họ (dòng vẫn giữ để đếm giới hạn scan/ngày). `daBoQua` = admin ẩn lượt scan khỏi danh sách "món scan không lưu" (`GET /admin/scan/mon-khong-luu`), không ảnh hưởng lịch sử người dùng. Không thêm bảng: cờ gắn theo từng lượt scan nên người dùng scan lại món đó sau này thì tên hiện lại trong danh sách admin.
+
 Chú ý:
 - PK tên `id<TênBảng>` (vd `NguoiDung.idNguoiDung`), kiểu `UUIDChar36` (`app/db/types.py`) = CHAR(36) **có gạch nối**, khớp `DEFAULT (uuid())` của MySQL. Không dùng `sqlalchemy.Uuid` (lưu CHAR(32) không gạch nối → lệch với bản ghi MySQL tự sinh).
-- `maToken` lưu hash SHA-256, không phải token gốc.
+- `maToken` lưu hash SHA-256 của `idNguoiDung:otp`, không phải mã gốc. Migration `0008`: `TokenDatLaiMatKhau.soLanSai` (INT, số lần nhập sai OTP).
 - `vaiTro` ∈ {`user`,`admin`}, `trangThai` (NguoiDung) ∈ {`active`,`blocked`}.
 - `trangThai` (MonAn/DiaDiem) ∈ {`active`,`hidden`,`unverified`} (`TrangThaiNoiDung`); API chỉ trả `active`.
 - `MonAn.buoiPhuHop`/`thoiTietPhuHop` lưu CSV giá trị enum `Buoi`/`ThoiTiet` (vd `sang,trua`). `SoThich.loai` ∈ {`vi`,`kieu`}, `tenSoThich` lấy từ `VI_MON`/`KIEU_MON`. `GoiY.loaiGoiY` ∈ {`mon_an`,`dia_diem`}.

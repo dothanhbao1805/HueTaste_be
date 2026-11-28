@@ -19,6 +19,10 @@ def list_tat_ca(db: Session) -> list[DiaDiem]:
     return list(db.scalars(select(DiaDiem)).all())
 
 
+def list_by_ids(db: Session, ids: list[uuid.UUID]) -> list[DiaDiem]:
+    return list(db.scalars(select(DiaDiem).where(DiaDiem.idDiaDiem.in_(ids))).all()) if ids else []
+
+
 def get_by_place_id(db: Session, place_id: str) -> DiaDiem | None:
     return db.scalar(select(DiaDiem).where(DiaDiem.maGooglePlace == place_id))
 

@@ -16,8 +16,7 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
-    RESET_TOKEN_EXPIRE_MINUTES: int = 30
-    RESET_PASSWORD_URL: str = "http://localhost:3000/reset-password?token="
+    RESET_TOKEN_EXPIRE_MINUTES: int = 10
 
     CORS_ORIGINS: str = "http://localhost:3000,http://localhost:5173"
 
@@ -62,6 +61,9 @@ class Settings(BaseSettings):
     # Worker: số món mỗi lần thu thập và lịch cron (phút giờ ngày tháng thứ)
     THU_THAP_SO_MON: int = 120
     THU_THAP_QUAN_MOI_MON: int = 8
+    # Giới hạn thời gian cho lần thu thập bấm từ trang admin (cả lần chạy, không phải từng bước); hết giờ thì
+    # dừng ở ranh giới lô/món kế tiếp, phần đã làm giữ nguyên. Worker/CLI không giới hạn. 0 = tắt
+    THU_THAP_TOI_DA_PHUT: int = 5
     # Ảnh phụ của món/quán qua Serper Images (mỗi món/quán 1 lượt Serper, chỉ khi chưa có ảnh)
     THU_THAP_ANH_BAT: bool = True
     THU_THAP_SO_ANH_MON: int = 6

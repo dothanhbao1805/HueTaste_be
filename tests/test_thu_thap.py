@@ -1,13 +1,15 @@
 """Pipeline thu thập với Gemini/Wikipedia/Serper giả (monkeypatch), chạy trên SQLite."""
 import json
+import time
 
 import pytest
 from sqlalchemy import func, select
 
 from app.core.constants import LoaiThuThap
 from app.models import CheDoAn, DiaDiem, MonAn, MonAnDiaDiem, MonAnSoThich, NguyenLieu, SoThich
-from app.repositories import anh_repo
+from app.repositories import anh_repo, mon_an_repo
 from app.services import kiem_tra_anh_service, llm_service, serper_service, thu_thap_service, wikipedia_service
+from tests.conftest import auth_header
 
 WIKI = {
     "Bún bò Huế": {"pageid": 1, "extract": "Bún bò Huế là đặc sản của Huế, nước dùng cay nồng."},
@@ -183,6 +185,102 @@ def test_tim_quan_xac_minh_mon_unverified_nho_quan_mang_ten_mon(db_session, gia_
     assert tk["monXacMinh"] == 2 and tk["monDaXet"] == 3
     trang_thai = {m.tenMon: m.trangThai for m in db_session.scalars(select(MonAn))}
     assert trang_thai == {"Bánh canh Nam Phổ": "active", "Bánh ép Huế": "active", "Món bịa đặt": "unverified"}
+
+
+def test_het_gio_o_buoc_mon_an_dung_truoc_lo_dau(db_session, gia_lap):
+    gia_lap["danh_sach"] = [{"tenMon": "Bún bò Huế", "danhMuc": "Bún - Bánh canh - Mì"}]
+    tk = thu_thap_service.thu_thap_mon_an(db_session, 5, han_chot=time.monotonic() - 1)  # mốc đã qua
+    assert tk["hetGio"] == 1 and tk["daXuLy"] == 0 and tk["deXuat"] == 1 and tk["moi"] == 0
+    assert _dem(db_session, MonAn) == 0
+
+
+def test_het_gio_o_buoc_dia_diem_uu_tien_mon_chua_co_quan(db_session, gia_lap, monkeypatch):
+    gia_lap["danh_sach"] = [
+        {"tenMon": "Bún bò Huế", "danhMuc": "Bún - Bánh canh - Mì"},
+        {"tenMon": "Bánh bèo", "danhMuc": "Bánh Huế"},
+    ]
+    thu_thap_service.thu_thap_mon_an(db_session, 5)
+    gia_lap["places"] = {"Bánh bèo Huế": [_place("p2", "Bánh bèo Bà Đỏ")]}
+    thu_thap_service.thu_thap_dia_diem(db_session, 8)  # chỉ "Bánh bèo" có quán
+    assert [m.tenMon for m in mon_an_repo.list_uu_tien_chua_co_quan(db_session)] == ["Bún bò Huế", "Bánh bèo"]
+
+    gia_lap["places"]["Bún bò Huế"] = [_place("p1", "Bún bò Huế O Phượng")]
+    lan = iter([False, True])  # hết giờ ngay sau món đầu tiên
+    monkeypatch.setattr(thu_thap_service, "_het_gio", lambda _: next(lan))
+    tk = thu_thap_service.thu_thap_dia_diem(db_session, 8, han_chot=1.0)
+    assert tk["hetGio"] == 1 and tk["daXuLy"] == 1 and tk["tongMon"] == 2 and tk["monDaXet"] == 1
+    # món chưa có quán được làm trước: "Bún bò Huế" đã có quán p1
+    assert db_session.scalar(select(DiaDiem).where(DiaDiem.maGooglePlace == "p1")) is not None
+
+
+def test_chay_gioi_han_thoi_gian_bo_buoc_dia_diem(db_session, monkeypatch):
+    han_chot_nhan = []
+
+    def mon_an_gia(db, so_mon, han_chot=None):
+        han_chot_nhan.append(han_chot)
+        return {"deXuat": 3, "hetGio": 1, "daXuLy": 0}
+
+    def dia_diem_gia(*_):
+        raise AssertionError("hết giờ ở bước món thì không được chạy bước quán")
+
+    monkeypatch.setattr(thu_thap_service, "thu_thap_mon_an", mon_an_gia)
+    monkeypatch.setattr(thu_thap_service, "thu_thap_dia_diem", dia_diem_gia)
+    monkeypatch.setattr(thu_thap_service, "_het_gio", lambda han_chot: han_chot is not None)
+    kq = thu_thap_service.chay(
+        LoaiThuThap.TAT_CA, 3, session_factory=lambda: _KhongDong(db_session), toi_da_phut=5
+    )
+    assert kq == {"monAn": {"deXuat": 3, "hetGio": 1, "daXuLy": 0}, "hetGio": True}
+    assert han_chot_nhan[0] is not None
+
+    # worker/CLI không truyền giới hạn -> han_chot None, không bao giờ hết giờ
+    han_chot_nhan.clear()
+    monkeypatch.setattr(
+        thu_thap_service, "thu_thap_mon_an", lambda db, so_mon, han_chot=None: han_chot_nhan.append(han_chot) or {"moi": 1}
+    )
+    kq = thu_thap_service.chay(LoaiThuThap.MON_AN, 3, session_factory=lambda: _KhongDong(db_session))
+    assert han_chot_nhan == [None] and "hetGio" not in kq
+
+
+def test_admin_xem_ket_qua_va_chi_tiet_lan_chay(client, admin_user, user_token, db_session, gia_lap, monkeypatch):
+    monkeypatch.setattr(thu_thap_service, "_lan_cuoi", None)
+    url = "/api/v1/admin/thu-thap"
+    assert client.get(f"{url}/ket-qua", headers=auth_header(user_token)).status_code == 403
+    token = client.post(
+        "/api/v1/auth/admin/login", json={"email": "admin@test.com", "matKhau": "adminpass123"}
+    ).json()["accessToken"]
+    h = auth_header(token)
+    assert client.get(f"{url}/ket-qua", headers=h).json() == {"monAn": [], "diaDiem": []}
+
+    gia_lap["danh_sach"] = [
+        {"tenMon": "Bún bò Huế", "danhMuc": "Bún - Bánh canh - Mì"},
+        {"tenMon": "Món bịa đặt", "danhMuc": "Ăn vặt"},
+    ]
+    gia_lap["places"] = {"Bún bò Huế": [_place("p1", "Bún bò Huế O Phượng")]}
+    thu_thap_service.chay(LoaiThuThap.TAT_CA, 5, session_factory=lambda: _KhongDong(db_session))
+
+    kq = client.get(f"{url}/ket-qua", headers=h).json()
+    mon = {m["tenMon"]: m for m in kq["monAn"]}
+    assert {(t, m["moi"], m["trangThai"]) for t, m in mon.items()} == {
+        ("Bún bò Huế", True, "active"),
+        ("Món bịa đặt", True, "unverified"),
+    }
+    assert [(d["tenDiaDiem"], d["moi"]) for d in kq["diaDiem"]] == [("Bún bò Huế O Phượng", True)]
+
+    # món unverified: API công khai ẩn (404) nhưng admin xem được chi tiết
+    id_bia = mon["Món bịa đặt"]["idMonAn"]
+    assert client.get(f"/api/v1/mon-an/{id_bia}").status_code == 404
+    ct = client.get(f"{url}/mon-an/{id_bia}", headers=h).json()
+    assert ct["tenMon"] == "Món bịa đặt" and ct["trangThai"] == "unverified"
+    ct_quan = client.get(f"{url}/dia-diem/{kq['diaDiem'][0]['idDiaDiem']}", headers=h).json()
+    assert ct_quan["trangThai"] == "active" and [m["monAn"]["tenMon"] for m in ct_quan["monAn"]] == ["Bún bò Huế"]
+    gia_khong_co = "00000000-0000-0000-0000-000000000000"
+    assert client.get(f"{url}/mon-an/{gia_khong_co}", headers=h).status_code == 404
+    assert client.get(f"{url}/dia-diem/{gia_khong_co}", headers=h).status_code == 404
+
+    # lần chạy sau (món cũ chỉ được cập nhật) không tính món đã có là mới; ghi nhận chỉ trong chay()
+    gia_lap["danh_sach"] = [{"tenMon": "Bún bò Huế", "danhMuc": "Bún - Bánh canh - Mì"}]
+    thu_thap_service.thu_thap_mon_an(db_session, 5)  # ngoài chay(): không ghi vào kết quả
+    assert client.get(f"{url}/ket-qua", headers=h).json() == kq
 
 
 def test_ten_mon_trong_ten_quan():

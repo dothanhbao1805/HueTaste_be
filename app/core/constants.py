@@ -89,3 +89,8 @@ class KetQuaChiTietBaoCao(StrEnum):
     CHO_XU_LY = "CHO_XU_LY"
     VI_PHAM = "VI_PHAM"
     KHONG_VI_PHAM = "KHONG_VI_PHAM"
+
+
+# Mã OTP đặt lại mật khẩu
+OTP_SO_LAN_SAI_TOI_DA = 5  # sai đủ số lần này thì mã bị hủy, phải gửi mã mới
+OTP_GUI_LAI_SAU_GIAY = 60  # chống spam email: gửi lại mã sớm hơn thì bỏ qua

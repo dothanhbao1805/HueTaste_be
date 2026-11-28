@@ -1,3 +1,4 @@
+import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -5,9 +6,10 @@ from sqlalchemy.orm import Session
 
 from app.core import security
 from app.core.config import settings
-from app.core.constants import TrangThaiNguoiDung, VaiTro
+from app.core.constants import OTP_GUI_LAI_SAU_GIAY, OTP_SO_LAN_SAI_TOI_DA, TrangThaiNguoiDung, VaiTro
 from app.core.exceptions import AppException, ConflictError, ForbiddenError, UnauthorizedError
 from app.models.nguoi_dung import NguoiDung
+from app.models.token_dat_lai_mat_khau import TokenDatLaiMatKhau
 from app.repositories import nguoi_dung_repo, token_repo
 from app.schemas.auth import TokenOut
 from app.services import email_service, google_service
@@ -81,32 +83,57 @@ def refresh(db: Session, *, refresh_token: str) -> TokenOut:
     return _build_tokens(user)
 
 
+def _utc(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt  # MySQL/SQLite trả datetime naive
+
+
 def forgot_password(db: Session, *, email: str) -> None:
-    """Luôn thành công với caller để không lộ email nào tồn tại."""
+    """Gửi mã OTP 6 số qua email. Luôn thành công với caller để không lộ email nào tồn tại."""
     user = nguoi_dung_repo.get_by_email(db, email)
     if not user or user.trangThai != TrangThaiNguoiDung.ACTIVE.value:
         return
-    token_repo.invalidate_all_for_user(db, user.idNguoiDung)
-    raw, hashed = security.generate_reset_token()
-    expires = datetime.now(timezone.utc) + timedelta(minutes=settings.RESET_TOKEN_EXPIRE_MINUTES)
-    token_repo.create(db, user.idNguoiDung, hashed, expires)
-    db.commit()
+    now = datetime.now(timezone.utc)
+    het_han = timedelta(minutes=settings.RESET_TOKEN_EXPIRE_MINUTES)
+    cu = token_repo.get_of_user(db, user.idNguoiDung)
+    # ngayTao theo giờ của máy chủ DB, nên thời điểm gửi được tính từ hetHanLuc (code đặt theo UTC).
+    if cu and not cu.daSuDung and _utc(cu.hetHanLuc) - het_han + timedelta(seconds=OTP_GUI_LAI_SAU_GIAY) > now:
+        return
+    token_repo.delete_all_for_user(db, user.idNguoiDung)
+    raw, hashed = security.generate_reset_otp(user.idNguoiDung)
+    token_repo.create(db, user.idNguoiDung, hashed, now + het_han)
+    # Gửi trước khi commit: gửi lỗi thì không lưu mã, người dùng gửi lại được ngay.
     email_service.send_reset_password_email(user.email, raw)
+    db.commit()
 
 
-def reset_password(db: Session, *, token: str, mat_khau_moi: str) -> None:
-    record = token_repo.get_by_hash(db, security.hash_reset_token(token))
-    invalid = AppException("INVALID_RESET_TOKEN", "Token không hợp lệ hoặc đã hết hạn", 400)
-    if not record or record.daSuDung:
-        raise invalid
-    expires = record.hetHanLuc
-    if expires.tzinfo is None:  # SQLite trả datetime naive
-        expires = expires.replace(tzinfo=timezone.utc)
-    if expires < datetime.now(timezone.utc):
-        raise invalid
-    user = nguoi_dung_repo.get_by_id(db, record.idNguoiDung)
-    if not user:
-        raise invalid
+def _kiem_tra_otp(db: Session, email: str, otp: str) -> tuple[NguoiDung, TokenDatLaiMatKhau]:
+    """Mã sai thì tăng soLanSai; sai đủ OTP_SO_LAN_SAI_TOI_DA lần thì hủy mã. Email lạ trả lỗi như mã sai."""
+    sai = AppException("INVALID_RESET_TOKEN", "Mã xác nhận không đúng hoặc đã hết hạn", 400)
+    user = nguoi_dung_repo.get_by_email(db, email)
+    if not user or user.trangThai != TrangThaiNguoiDung.ACTIVE.value:
+        raise sai
+    record = token_repo.get_of_user(db, user.idNguoiDung)
+    if not record or record.daSuDung or _utc(record.hetHanLuc) < datetime.now(timezone.utc):
+        raise sai
+    if not hmac.compare_digest(record.maToken, security.hash_reset_otp(user.idNguoiDung, otp)):
+        record.soLanSai += 1
+        het_luot = record.soLanSai >= OTP_SO_LAN_SAI_TOI_DA
+        if het_luot:
+            record.daSuDung = True
+        db.commit()
+        if het_luot:
+            raise AppException("OTP_HET_LUOT", "Bạn đã nhập sai quá nhiều lần, hãy gửi lại mã mới", 400)
+        raise sai
+    return user, record
+
+
+def verify_reset_otp(db: Session, *, email: str, otp: str) -> None:
+    """Cho app báo mã sai ngay ở bước nhập mã; không đánh dấu mã đã dùng."""
+    _kiem_tra_otp(db, email, otp)
+
+
+def reset_password(db: Session, *, email: str, otp: str, mat_khau_moi: str) -> None:
+    user, record = _kiem_tra_otp(db, email, otp)
     user.matKhauMaHoa = security.hash_password(mat_khau_moi)
     record.daSuDung = True
     db.commit()

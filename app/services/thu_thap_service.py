@@ -5,9 +5,11 @@ Chống trùng: unique DB (tenChuanHoa, maWikipedia, maGooglePlace, tên danh m�
 """
 import json
 import logging
+import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -44,7 +46,13 @@ from app.repositories import (
     nguyen_lieu_repo,
     so_thich_repo,
 )
-from app.schemas.thu_thap import LanThuThapOut, TrangThaiThuThapOut
+from app.schemas.thu_thap import (
+    KetQuaThuThapOut,
+    LanThuThapOut,
+    MonThuThapOut,
+    QuanThuThapOut,
+    TrangThaiThuThapOut,
+)
 from app.services import (
     danh_gia_service,
     kiem_tra_anh_service,
@@ -59,6 +67,10 @@ _TEN_KHOA = "huetaste_thu_thap"
 # shortcut: lần chạy gần nhất chỉ nhớ trong RAM của tiến trình (mất khi restart, không thấy lần chạy
 # của worker/CLI); cần lịch sử lâu dài thì thêm bảng
 _lan_cuoi: dict[str, Any] | None = None
+# món/quán chạm tới trong lần chạy hiện tại: {"monAn": {id: là_mới}, "diaDiem": {...}}. ContextVar để chỉ
+# tính phần của chay() (lam_giau_mon chạy ở task khác, không ghi vào đây). Đối tượng này cũng nằm trong
+# _lan_cuoi["ghi"] nên admin xem được cả lúc đang chạy
+_ghi_lan_chay: ContextVar[dict[str, dict[Any, bool]] | None] = ContextVar("ghi_lan_chay", default=None)
 _LO_TRICH_XUAT = 5
 _NGUONG_TEN_KHOP = 0.8  # tiêu đề Wikipedia coi như đúng món
 _NGUONG_TEN_GAN = 0.5  # tiêu đề gần giống: cần thêm bằng chứng trong nội dung
@@ -355,7 +367,19 @@ def _ten_danh_muc(db: Session) -> list[str]:
     return [d.tenDanhMuc for d in danh_muc_repo.list_all(db)] or list(DANH_MUC_MON)
 
 
-def thu_thap_mon_an(db: Session, so_mon: int) -> dict[str, int]:
+def _ghi_nhan(loai: str, id_: Any, moi: bool) -> None:
+    ghi = _ghi_lan_chay.get()
+    if ghi is not None:
+        ghi[loai][id_] = ghi[loai].get(id_, False) or moi  # đã là mới thì cập nhật sau đó vẫn là mới
+
+
+def _het_gio(han_chot: float | None) -> bool:
+    """han_chot là mốc time.monotonic() (None = không giới hạn). Chỉ gọi ở ranh giới lô/món, không cắt
+    ngang một lần gọi dịch vụ ngoài nên có thể vượt vài chục giây (mỗi lần gọi tối đa HTTP_TIMEOUT_GIAY)."""
+    return han_chot is not None and time.monotonic() >= han_chot
+
+
+def thu_thap_mon_an(db: Session, so_mon: int, han_chot: float | None = None) -> dict[str, int]:
     da_co = mon_an_repo.list_ten(db)
     da_co_khoa = mon_an_repo.list_ten_chuan_hoa(db)
     danh_muc = _ten_danh_muc(db)
@@ -383,13 +407,20 @@ def thu_thap_mon_an(db: Session, so_mon: int) -> dict[str, int]:
         )
         if len(ung_vien) >= so_mon:
             break
-    return _xu_ly_ung_vien(db, ung_vien, danh_muc)
+    return _xu_ly_ung_vien(db, ung_vien, danh_muc, han_chot)
 
 
-def _xu_ly_ung_vien(db: Session, ung_vien: list[dict], danh_muc: list[str]) -> dict[str, int]:
-    """Xác minh Wikipedia -> trích tag theo lô -> upsert. Dùng chung cho thu thập định kỳ và món từ scan."""
+def _xu_ly_ung_vien(
+    db: Session, ung_vien: list[dict], danh_muc: list[str], han_chot: float | None = None
+) -> dict[str, int]:
+    """Xác minh Wikipedia -> trích tag theo lô -> upsert. Dùng chung cho thu thập định kỳ và món từ scan.
+    Hết giờ thì dừng trước lô kế tiếp và thêm hetGio/daXuLy vào thống kê (lô đã xong đã commit)."""
     thong_ke = {"deXuat": len(ung_vien), "moi": 0, "capNhat": 0, "chuaXacMinh": 0, "loi": 0, "anhMon": 0}
     for i in range(0, len(ung_vien), _LO_TRICH_XUAT):
+        if _het_gio(han_chot):
+            logger.warning("Hết giờ thu thập món ăn: đã xử lý %s/%s món", i, len(ung_vien))
+            thong_ke.update(hetGio=1, daXuLy=i)
+            break
         lo: list[tuple[dict, dict | None, bool]] = []
         for uv in ung_vien[i : i + _LO_TRICH_XUAT]:
             try:
@@ -408,7 +439,8 @@ def _xu_ly_ung_vien(db: Session, ung_vien: list[dict], danh_muc: list[str]) -> d
         for (uv, nd, khop_chac), tag in zip(lo, tags):
             try:
                 with db.begin_nested():
-                    thong_ke[_luu_mon(db, uv, nd, khop_chac, tag, danh_muc)] += 1
+                    ket = _luu_mon(db, uv, nd, khop_chac, tag, danh_muc)
+                thong_ke[ket] += 1
                 if nd is None:
                     thong_ke["chuaXacMinh"] += 1
             except Exception:
@@ -417,6 +449,7 @@ def _xu_ly_ung_vien(db: Session, ung_vien: list[dict], danh_muc: list[str]) -> d
             else:
                 mon = _tim_mon(db, _khoa_ten(uv), nd)
                 if mon is not None:
+                    _ghi_nhan("monAn", mon.idMonAn, ket == "moi")
                     thong_ke["anhMon"] += _luu_anh_mon_an_toan(db, mon)
         db.commit()
         logger.info("Món ăn: đã xử lý %s/%s", min(i + _LO_TRICH_XUAT, len(ung_vien)), len(ung_vien))
@@ -617,16 +650,22 @@ def _thong_ke_quan() -> dict[str, int]:
     }
 
 
-def thu_thap_dia_diem(db: Session, so_quan_moi_mon: int) -> dict[str, int]:
+def thu_thap_dia_diem(db: Session, so_quan_moi_mon: int, han_chot: float | None = None) -> dict[str, int]:
     thong_ke = _thong_ke_quan()
     ban_kinh = settings.HUE_BAN_KINH_KM
     # Xét cả món unverified: món Huế ít tài liệu không có bài Wikipedia, nhưng Google Maps có quán
     # ở Huế mang tên món là bằng chứng món có thật -> chuyển active (cùng quy tắc với món từ scan)
-    for mon in mon_an_repo.list_chua_an(db):
+    ds = mon_an_repo.list_uu_tien_chua_co_quan(db)  # món chưa có quán trước, để lần chạy sau làm tiếp phần còn thiếu
+    for i, mon in enumerate(ds):
+        if _het_gio(han_chot):
+            logger.warning("Hết giờ thu thập địa điểm: đã xử lý %s/%s món", i, len(ds))
+            thong_ke.update(hetGio=1, daXuLy=i, tongMon=len(ds))
+            break
         co_quan = _tim_quan_cho_mon(db, mon, so_quan_moi_mon, ban_kinh, thong_ke)
         if mon.trangThai == TrangThaiNoiDung.UNVERIFIED.value and co_quan:
             mon.trangThai = TrangThaiNoiDung.ACTIVE.value
             thong_ke["monXacMinh"] += 1
+            _ghi_nhan("monAn", mon.idMonAn, False)
             logger.info("Món '%s' được xác minh nhờ quán mang tên món trên Google Maps", mon.tenMon)
         thong_ke["anhMon"] += _luu_anh_mon_an_toan(db, mon)
         db.commit()
@@ -657,6 +696,7 @@ def _tim_quan_cho_mon(
                 thong_ke["lienKet"] += 1
                 co_quan_dac_trung |= ten_mon_trong_ten_quan(mon.tenMon, p.get("ten") or "")
             if kq and (dd := dia_diem_repo.get_by_place_id(db, p["id"])) is not None:
+                _ghi_nhan("diaDiem", dd.idDiaDiem, kq == "quanMoi")
                 thong_ke["anhQuan"] += _luu_anh_quan_an_toan(db, dd, p.get("anh"))
         except Exception:
             logger.exception("Lỗi khi lưu quán cho '%s'", mon.tenMon)
@@ -671,27 +711,42 @@ def chay(
     loai: LoaiThuThap,
     so_mon: int | None = None,
     session_factory: Callable[[], Session] = SessionLocal,
+    toi_da_phut: int | None = None,
 ) -> dict[str, Any] | None:
-    """Dùng chung cho worker, CLI và endpoint admin. None nếu đang có lần chạy khác giữ khoá."""
+    """Dùng chung cho worker, CLI và endpoint admin. None nếu đang có lần chạy khác giữ khoá.
+
+    toi_da_phut (chỉ endpoint admin truyền): giới hạn thời gian cho CẢ lần chạy; hết giờ thì bỏ phần còn lại
+    và ket_qua có hetGio=True. None/0 = không giới hạn (worker, CLI)."""
     global _lan_cuoi
+    han_chot = time.monotonic() + toi_da_phut * 60 if toi_da_phut else None
     co_mon = loai in (LoaiThuThap.MON_AN, LoaiThuThap.TAT_CA)
     so_mon = (so_mon or settings.THU_THAP_SO_MON) if co_mon else None
     with session_factory() as db, khoa_thu_thap(db) as co_khoa:
         if not co_khoa:
             logger.warning("Đang có tiến trình thu thập khác chạy, bỏ qua lần này")
             return None
-        _lan_cuoi = {"loai": loai, "soMon": so_mon, "batDau": datetime.now(), "ketThuc": None, "ketQua": None}
+        ghi: dict[str, dict[Any, bool]] = {"monAn": {}, "diaDiem": {}}
+        _lan_cuoi = {
+            "loai": loai, "soMon": so_mon, "batDau": datetime.now(), "ketThuc": None, "ketQua": None, "ghi": ghi,
+        }
+        token_ghi = _ghi_lan_chay.set(ghi)
         ket_qua: dict[str, Any] = {}
         try:
             if co_mon:
-                ket_qua["monAn"] = thu_thap_mon_an(db, so_mon)
+                ket_qua["monAn"] = thu_thap_mon_an(db, so_mon, han_chot)
             if loai in (LoaiThuThap.DIA_DIEM, LoaiThuThap.TAT_CA):
-                ket_qua["diaDiem"] = thu_thap_dia_diem(db, settings.THU_THAP_QUAN_MOI_MON)
+                if _het_gio(han_chot):  # bước món đã dùng hết giờ: bỏ qua bước quán
+                    ket_qua["hetGio"] = True
+                else:
+                    ket_qua["diaDiem"] = thu_thap_dia_diem(db, settings.THU_THAP_QUAN_MOI_MON, han_chot)
+            if any(isinstance(v, dict) and v.get("hetGio") for v in ket_qua.values()):
+                ket_qua["hetGio"] = True
         except ExternalServiceError as e:
             db.rollback()
             logger.error("Dừng thu thập: %s", e.message)
             ket_qua["loi"] = e.message
         finally:
+            _ghi_lan_chay.reset(token_ghi)
             # lỗi bất ngờ vẫn đánh dấu kết thúc, không để trạng thái "đang chạy" mãi
             _lan_cuoi = {**_lan_cuoi, "ketThuc": datetime.now(), "ketQua": ket_qua}
         logger.info("Kết quả thu thập: %s", ket_qua)
@@ -703,6 +758,30 @@ def dang_chay(db: Session) -> bool:
     if db.get_bind().dialect.name == "mysql":
         return db.scalar(text("SELECT IS_FREE_LOCK(:t)"), {"t": _TEN_KHOA}) == 0
     return _lan_cuoi is not None and _lan_cuoi["ketThuc"] is None
+
+
+def ket_qua_chi_tiet(db: Session) -> KetQuaThuThapOut:
+    """Món/quán lần chạy gần nhất đã tạo mới hoặc cập nhật; rỗng nếu chưa có lần chạy (sau khi restart)."""
+    ghi = (_lan_cuoi or {}).get("ghi") or {"monAn": {}, "diaDiem": {}}
+    ten_dm = {d.idDanhMucMonAn: d.tenDanhMuc for d in danh_muc_repo.list_all(db)}
+    mon = [
+        MonThuThapOut(
+            idMonAn=m.idMonAn, tenMon=m.tenMon, hinhAnh=m.hinhAnh, tenDanhMuc=ten_dm.get(m.idDanhMucMonAn),
+            trangThai=m.trangThai, moi=ghi["monAn"][m.idMonAn],
+        )
+        for m in mon_an_repo.list_by_ids(db, list(ghi["monAn"]))
+    ]
+    quan = [
+        QuanThuThapOut(
+            idDiaDiem=d.idDiaDiem, tenDiaDiem=d.tenDiaDiem, diaChi=d.diaChi, anhUrl=d.hinhAnh,
+            trangThai=d.trangThai, moi=ghi["diaDiem"][d.idDiaDiem],
+        )
+        for d in dia_diem_repo.list_by_ids(db, list(ghi["diaDiem"]))
+    ]
+    return KetQuaThuThapOut(
+        monAn=sorted(mon, key=lambda x: (not x.moi, x.tenMon)),
+        diaDiem=sorted(quan, key=lambda x: (not x.moi, x.tenDiaDiem)),
+    )
 
 
 def trang_thai(db: Session) -> TrangThaiThuThapOut:

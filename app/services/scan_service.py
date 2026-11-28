@@ -284,10 +284,13 @@ def dat_da_xoa(db: Session, user: NguoiDung, id_scan: uuid.UUID, da_xoa: bool) -
     db.commit()
 
 
-def list_mon_khong_luu(db: Session) -> list[MonScanKhongLuuOut]:
-    """Món người dùng scan nhưng không lưu (không đặc trưng Huế), gom theo tên, nhiều lượt nhất trước."""
+def list_mon_khong_luu(db: Session, da_bo_qua: bool = False) -> list[MonScanKhongLuuOut]:
+    """Món người dùng scan nhưng không lưu (không đặc trưng Huế), gom theo tên, nhiều lượt nhất trước.
+
+    `da_bo_qua=True`: xem lại các món admin đã bỏ qua.
+    """
     nhom: dict[str, dict[str, Any]] = {}
-    for s in lich_su_scan_repo.list_khong_gan_mon(db):
+    for s in lich_su_scan_repo.list_khong_gan_mon(db, da_bo_qua):
         kq = json.loads(s.ketQuaTho or "{}")
         ten = (kq.get("tenMonThucTe") or "").strip()
         if not kq.get("laMonAn") or not chuan_hoa_ten(ten):
@@ -303,3 +306,48 @@ def list_mon_khong_luu(db: Session) -> list[MonScanKhongLuuOut]:
         ),
         key=lambda x: (-x.soLanScan, x.tenMon),
     )
+
+
+def _scan_theo_ten(db: Session, ten_mon: str, da_bo_qua: bool | None) -> list[LichSuScan]:
+    """Lượt scan chưa gắn món mang tên này; so theo tên chuẩn hoá vì tên nằm trong JSON ketQuaTho."""
+    khoa = chuan_hoa_ten(ten_mon)
+    ds = [
+        s
+        for s in lich_su_scan_repo.list_khong_gan_mon(db, da_bo_qua)
+        if khoa and chuan_hoa_ten(json.loads(s.ketQuaTho or "{}").get("tenMonThucTe") or "") == khoa
+    ]
+    if not ds:
+        raise NotFoundError("Không tìm thấy món scan này", "MON_SCAN_NOT_FOUND")
+    return ds
+
+
+def dat_bo_qua(db: Session, ten_mon: str, bo_qua: bool) -> int:
+    """Admin ẩn (hoặc hiện lại) một món trong danh sách scan không lưu. Trả số lượt scan đã đổi cờ."""
+    ds = _scan_theo_ten(db, ten_mon, da_bo_qua=not bo_qua)
+    for s in ds:
+        s.daBoQua = bo_qua
+    db.commit()
+    return len(ds)
+
+
+def them_vao_he_thong(
+    db: Session, ten_mon: str, background_tasks: BackgroundTasks
+) -> tuple[MonAn, bool, int]:
+    """Admin thêm món từ danh sách scan không lưu vào MonAn rồi tìm hiểu nền như món Huế mới từ scan.
+
+    Trả (món, món đã có sẵn trong DB, số lượt scan được gán vào món).
+    """
+    ds = _scan_theo_ten(db, ten_mon, da_bo_qua=None)  # gồm cả món admin từng bỏ qua
+    kq_moi_nhat = max(ds, key=lambda s: s.ngayTao)
+    kq = {**json.loads(kq_moi_nhat.ketQuaTho or "{}"), "tenMonThucTe": ten_mon.strip()}
+    mon = mon_an_repo.get_by_ten_chuan_hoa(db, [chuan_hoa_ten(ten_mon)])
+    da_ton_tai = mon is not None
+    if mon is None:
+        mon = _tao_mon(db, kq, _ten_danh_muc(db))  # unverified, lấy danh mục/mô tả model đã sinh
+    for s in ds:
+        s.idMonAn = mon.idMonAn  # tên rời danh sách "không lưu" và hiện đúng món trong lịch sử của người dùng
+        s.daBoQua = False
+    db.commit()
+    if mon.trangThai == TrangThaiNoiDung.UNVERIFIED.value:
+        _len_lich_lam_giau(background_tasks, mon)
+    return mon, da_ton_tai, len(ds)

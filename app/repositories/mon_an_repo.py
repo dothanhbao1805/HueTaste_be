@@ -81,6 +81,23 @@ def list_chua_an(db: Session) -> list[MonAn]:
     )
 
 
+def list_by_ids(db: Session, ids: list[uuid.UUID]) -> list[MonAn]:
+    return list(db.scalars(select(MonAn).where(MonAn.idMonAn.in_(ids))).all()) if ids else []
+
+
+def list_uu_tien_chua_co_quan(db: Session) -> list[MonAn]:
+    """Như list_chua_an nhưng món chưa gắn với quán nào đứng trước: thu thập quán bị giới hạn thời gian
+    thì mỗi lần chạy làm thêm phần mới thay vì lặp lại các món đầu bảng chữ cái."""
+    co_quan = exists().where(MonAnDiaDiem.idMonAn == MonAn.idMonAn)
+    return list(
+        db.scalars(
+            select(MonAn)
+            .where(MonAn.trangThai != TrangThaiNoiDung.HIDDEN.value)
+            .order_by(co_quan, MonAn.tenMon)
+        ).all()
+    )
+
+
 def search(
     db: Session,
     *,

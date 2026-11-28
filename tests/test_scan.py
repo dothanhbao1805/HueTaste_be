@@ -12,6 +12,7 @@ from tests.test_admin import _admin_token
 from tests.test_thu_thap import WIKI, _KhongDong, _place, gia_lap  # noqa: F401  (fixture)
 
 URL = "/api/v1/scan"
+ADMIN_MON = "/api/v1/admin/scan/mon-khong-luu"
 JPG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
 
 
@@ -138,6 +139,72 @@ def test_scan_mon_khong_dac_trung_hue_khong_luu(client, db_session, user_token, 
     assert r.status_code == 200
     assert [(m["tenMon"], m["soLanScan"], m["soNguoiScan"]) for m in r.json()] == [("Pizza", 2, 1)]
     assert client.get("/api/v1/admin/scan/mon-khong-luu", headers=auth_header(user_token)).status_code == 403
+
+
+def _scan_khong_luu(client, user_token, moi_truong, ten="Pizza", so_lan=2):
+    """Tạo `so_lan` lượt scan món không đặc trưng Huế -> không gắn MonAn, hiện trong danh sách admin."""
+    moi_truong["kq"] = _kq("KHAC", ten, la_hue=False)
+    for _ in range(so_lan):
+        _scan(client, user_token)
+
+
+def test_admin_bo_qua_va_khoi_phuc_mon_scan(client, db_session, user_token, moi_truong, admin_user):
+    tao_du_lieu(db_session)
+    _scan_khong_luu(client, user_token, moi_truong)
+    h = auth_header(_admin_token(client))
+
+    # tên gửi lên khác hoa/thường vẫn khớp (so theo tên chuẩn hoá)
+    assert client.put(f"{ADMIN_MON}/bo-qua", json={"tenMon": "pizza"}, headers=h).status_code == 200
+    assert client.get(ADMIN_MON, headers=h).json() == []
+    assert [m["tenMon"] for m in client.get(ADMIN_MON, params={"daBoQua": True}, headers=h).json()] == ["Pizza"]
+
+    client.put(f"{ADMIN_MON}/bo-qua", json={"tenMon": "Pizza", "boQua": False}, headers=h)
+    assert [m["tenMon"] for m in client.get(ADMIN_MON, headers=h).json()] == ["Pizza"]
+    assert client.get(ADMIN_MON, params={"daBoQua": True}, headers=h).json() == []
+
+    r = client.put(f"{ADMIN_MON}/bo-qua", json={"tenMon": "Không có món này"}, headers=h)
+    assert r.status_code == 404 and r.json()["code"] == "MON_SCAN_NOT_FOUND"
+    assert client.put(f"{ADMIN_MON}/bo-qua", json={"tenMon": "Pizza"}, headers=auth_header(user_token)).status_code == 403
+
+
+def test_admin_them_mon_scan_vao_he_thong(client, db_session, user_token, moi_truong, admin_user, gia_lap):
+    tao_du_lieu(db_session)
+    _scan_khong_luu(client, user_token, moi_truong)
+    h = auth_header(_admin_token(client))
+    client.put(f"{ADMIN_MON}/bo-qua", json={"tenMon": "Pizza"}, headers=h)  # món từng bỏ qua vẫn thêm được
+    assert client.post(f"{ADMIN_MON}/them", json={"tenMon": "Pizza"}, headers=auth_header(user_token)).status_code == 403
+
+    r = client.post(f"{ADMIN_MON}/them", json={"tenMon": "Pizza"}, headers=h)
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert (body["trangThai"], body["daTonTai"], body["soLuotScanDaGan"]) == ("unverified", False, 2)
+
+    mon = db_session.scalar(select(MonAn).where(MonAn.tenMon == "Pizza"))
+    assert str(mon.idMonAn) == body["idMonAn"] and mon.moTa  # lấy mô tả model đã sinh lúc scan
+    assert [s.idMonAn for s in db_session.scalars(select(LichSuScan)).all()] == [mon.idMonAn] * 2
+    # tên rời cả danh sách thường lẫn danh sách đã bỏ qua
+    assert client.get(ADMIN_MON, headers=h).json() == []
+    assert client.get(ADMIN_MON, params={"daBoQua": True}, headers=h).json() == []
+    # lịch sử scan của người dùng giờ trỏ đúng món
+    ls = client.get("/api/v1/users/me/lich-su-scan", headers=auth_header(user_token)).json()
+    assert ls["items"][0]["idMonAn"] == body["idMonAn"] and ls["items"][0]["tenMonNhanDien"] == "Pizza"
+    # không còn lượt scan nào chưa gắn món
+    assert client.post(f"{ADMIN_MON}/them", json={"tenMon": "Pizza"}, headers=h).status_code == 404
+
+
+def test_admin_them_mon_scan_trung_mon_da_an(client, db_session, user_token, moi_truong, admin_user):
+    """Món đã có nhưng bị ẩn: scan không khớp nên lọt vào danh sách; thêm lại chỉ gán lượt scan, không tạo trùng."""
+    du_lieu = tao_du_lieu(db_session)
+    du_lieu["banh_beo"].trangThai = "hidden"
+    db_session.commit()
+    so_mon = len(db_session.scalars(select(MonAn)).all())
+    _scan_khong_luu(client, user_token, moi_truong, ten="Bánh bèo", so_lan=1)
+    h = auth_header(_admin_token(client))
+
+    body = client.post(f"{ADMIN_MON}/them", json={"tenMon": "Bánh bèo"}, headers=h).json()
+    assert (body["trangThai"], body["daTonTai"], body["soLuotScanDaGan"]) == ("hidden", True, 1)
+    assert body["idMonAn"] == str(du_lieu["banh_beo"].idMonAn)
+    assert len(db_session.scalars(select(MonAn)).all()) == so_mon
 
 
 def test_scan_khong_phai_mon_an(client, db_session, user_token, moi_truong):

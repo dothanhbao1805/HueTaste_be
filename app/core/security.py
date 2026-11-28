@@ -51,11 +51,15 @@ def decode_token(token: str, expected_type: str) -> uuid.UUID:
         raise UnauthorizedError("Token không hợp lệ", "INVALID_TOKEN")
 
 
-def generate_reset_token() -> tuple[str, str]:
-    """Trả về (token gửi cho người dùng, hash SHA-256 để lưu vào DB)."""
-    raw = secrets.token_urlsafe(32)
-    return raw, hash_reset_token(raw)
+OTP_SO_CHU_SO = 6
 
 
-def hash_reset_token(raw: str) -> str:
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+def generate_reset_otp(user_id: uuid.UUID) -> tuple[str, str]:
+    """Trả về (mã OTP 6 số gửi qua email, hash SHA-256 để lưu vào DB)."""
+    raw = f"{secrets.randbelow(10**OTP_SO_CHU_SO):0{OTP_SO_CHU_SO}d}"
+    return raw, hash_reset_otp(user_id, raw)
+
+
+def hash_reset_otp(user_id: uuid.UUID, otp: str) -> str:
+    # Gắn id người dùng: hai người trùng mã vẫn ra hash khác nhau, không phạm uq_token_matoken.
+    return hashlib.sha256(f"{user_id}:{otp}".encode("utf-8")).hexdigest()

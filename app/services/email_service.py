@@ -25,12 +25,11 @@ def send_email(to: str, subject: str, body: str) -> None:
         smtp.send_message(msg)
 
 
-def send_reset_password_email(to: str, raw_token: str) -> None:
-    link = f"{settings.RESET_PASSWORD_URL}{raw_token}"
+def send_reset_password_email(to: str, otp: str) -> None:
     send_email(
         to,
-        "Đặt lại mật khẩu",
-        f"Bạn vừa yêu cầu đặt lại mật khẩu.\nMở liên kết sau (hết hạn sau "
-        f"{settings.RESET_TOKEN_EXPIRE_MINUTES} phút):\n{link}\n\n"
-        f"Mã token: {raw_token}\nNếu không phải bạn, hãy bỏ qua email này.",
+        "Mã xác nhận HueTaste",
+        f"Mã xác nhận đặt lại mật khẩu HueTaste của bạn là: {otp}\n\n"
+        f"Mã có hiệu lực trong {settings.RESET_TOKEN_EXPIRE_MINUTES} phút. Không chia sẻ mã này với bất kỳ ai.\n"
+        "Nếu bạn không yêu cầu đặt lại mật khẩu, hãy bỏ qua email này.",
     )

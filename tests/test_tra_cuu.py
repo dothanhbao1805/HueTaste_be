@@ -1,6 +1,7 @@
 from decimal import Decimal
 import uuid
 
+from app.core.config import settings
 from app.core.constants import LoaiThuThap
 from app.models import DiaDiem
 from app.repositories import anh_repo
@@ -138,14 +139,17 @@ def test_so_thich_cua_toi(client, db_session, user_token):
 
 def test_admin_thu_thap(client, admin_user, user_token, monkeypatch):
     goi = []
-    monkeypatch.setattr(thu_thap_service, "chay", lambda loai, so_mon=None: goi.append((loai, so_mon)))
+    monkeypatch.setattr(
+        thu_thap_service, "chay", lambda loai, so_mon=None, **kw: goi.append((loai, so_mon, kw["toi_da_phut"]))
+    )
     assert client.post(f"{API}/admin/thu-thap", json={}, headers=auth_header(user_token)).status_code == 403
 
     token = client.post(
         f"{API}/auth/admin/login", json={"email": "admin@test.com", "matKhau": "adminpass123"}
     ).json()["accessToken"]
     r = client.post(f"{API}/admin/thu-thap", json={"loai": "mon_an", "soMon": 20}, headers=auth_header(token))
-    assert r.status_code == 202 and goi == [("mon_an", 20)]
+    # lần chạy từ trang admin luôn mang giới hạn thời gian cấu hình
+    assert r.status_code == 202 and goi == [("mon_an", 20, settings.THU_THAP_TOI_DA_PHUT)]
 
 
 def test_admin_thu_thap_trang_thai(client, admin_user, user_token, db_session, monkeypatch):
@@ -158,7 +162,7 @@ def test_admin_thu_thap_trang_thai(client, admin_user, user_token, db_session, m
     h = auth_header(token)
     assert client.get(url, headers=h).json() == {"dangChay": False, "lanCuoi": None}
 
-    def mon_an_gia(db, so_mon):
+    def mon_an_gia(db, so_mon, han_chot=None):
         # giữa lúc chạy: trạng thái "đang chạy" và POST mới bị chặn 409 thay vì bỏ qua im lặng
         r = client.get(url, headers=h).json()
         assert r["dangChay"] and r["lanCuoi"]["ketThuc"] is None and r["lanCuoi"]["soMon"] == 3

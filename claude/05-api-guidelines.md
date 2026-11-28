@@ -14,7 +14,7 @@
 |---|---|---|
 | POST | /auth/register, /auth/login, /auth/admin/login, /auth/refresh | public |
 | POST | /auth/google (body `{idToken}`; xác thực qua `google_service`, tìm/tạo user theo email, cần `GOOGLE_CLIENT_ID`) | public |
-| POST | /auth/forgot-password, /auth/reset-password | public |
+| POST | /auth/forgot-password `{email}` (gửi OTP 6 số), /auth/verify-otp `{email, otp}` (kiểm tra, không dùng mã), /auth/reset-password `{email, otp, matKhauMoi}` | public |
 | GET, PATCH | /users/me | user |
 | POST | /users/me/change-password | user |
 | GET | /admin/users (q, vaiTro, trangThai, page, size), /admin/users/{idNguoiDung} | admin |
@@ -25,8 +25,10 @@
 | GET | /dia-diem/noi-bat (`size` 1–20, mặc định 5): quán ACTIVE có điểm, quán có ảnh trước, xếp theo điểm có trọng số số lượt đánh giá | public |
 | GET, PUT | /users/me/so-thich `{soThich:[{idSoThich,mucDo}]}`, /users/me/che-do-an `{cheDoAn:[{idCheDoAn,ghiChu}]}` | user |
 | POST | /goi-y `{viDo,kinhDo,buaAn,nganSach,ghiChu,nguyenLieuTranh,soMon,soDiaDiem}` | user |
-| POST | /admin/thu-thap `{loai: mon_an\|dia_diem\|tat_ca, soMon}` → 202; đang có lần chạy giữ khoá (kể cả worker) → 409 `THU_THAP_DANG_CHAY` | admin |
+| POST | /admin/thu-thap `{loai: mon_an\|dia_diem\|tat_ca, soMon}` → 202; đang có lần chạy giữ khoá (kể cả worker) → 409 `THU_THAP_DANG_CHAY`; tối đa `THU_THAP_TOI_DA_PHUT` phút (mặc định 5), hết giờ thì `ketQua.hetGio=true` và phần còn lại bị bỏ | admin |
 | GET | /admin/thu-thap/trang-thai → `{dangChay, lanCuoi: {loai, soMon, batDau, ketThuc, ketQua} \| null}`; `dangChay` theo `IS_FREE_LOCK` (thấy cả worker), `lanCuoi` chỉ nhớ trong RAM tiến trình API (mất khi restart) | admin |
+| GET | /admin/thu-thap/ket-qua → `{monAn: [{idMonAn, tenMon, hinhAnh, tenDanhMuc, trangThai, moi}], diaDiem: [{idDiaDiem, tenDiaDiem, diaChi, anhUrl, trangThai, moi}]}`: món/quán lần chạy gần nhất tạo mới (`moi=true`) hoặc cập nhật, mới trước; xem được cả lúc đang chạy; ghi nhận bằng `ContextVar` trong `chay()` (không tính món làm giàu từ scan) | admin |
+| GET | /admin/thu-thap/mon-an/{id}, /admin/thu-thap/dia-diem/{id} → chi tiết như `/mon-an/{id}`, `/dia-diem/{id}` kèm `trangThai`; xem được cả `unverified`/`hidden` (API công khai trả 404) | admin |
 | GET, POST | /admin/danh-muc (`soMon` kèm theo; trùng tên 409 `DANH_MUC_EXISTS`) | admin |
 | PATCH, DELETE | /admin/danh-muc/{idDanhMucMonAn} (còn món → 409 `DANH_MUC_IN_USE`) | admin |
 | GET, PUT | /users/me/nhu-cau (`?ngay=`, mặc định hôm nay) `{ngay?, buaAn, gioAn?, nganSach?, ghiChu?, nguyenLieuTranh?:[idNguyenLieu]}` upsert theo ngày+bữa (PUT ghi đè toàn bộ) | user |
@@ -46,7 +48,9 @@
 | GET | /users/me/bao-cao (`page`, `size`) | user |
 | GET | /admin/bao-cao (`trangThai=CHO_XU_LY\|DA_XU_LY`, `page`, `size`), /admin/bao-cao/{idBaoCao} | admin |
 | POST | /admin/bao-cao/{idBaoCao}/xu-ly `{chiTiet:[{idChiTietBaoCao, ketQua: VI_PHAM\|KHONG_VI_PHAM}], anQuan, ketQuaXuLy?}` (đủ mọi món; đã xử lý → 409) | admin |
-| GET | /admin/scan/mon-khong-luu → `[{tenMon, soLanScan, soNguoiScan, lanCuoi}]` (món scan không đặc trưng Huế) | admin |
+| GET | /admin/scan/mon-khong-luu (`?daBoQua=true` xem món đã bỏ qua) → `[{tenMon, soLanScan, soNguoiScan, lanCuoi}]` (món scan không đặc trưng Huế) | admin |
+| PUT | /admin/scan/mon-khong-luu/bo-qua `{tenMon, boQua}` → `Message`; ẩn/hiện lại món trong danh sách (đặt `LichSuScan.daBoQua`); tên không có trong danh sách → 404 `MON_SCAN_NOT_FOUND` | admin |
+| POST | /admin/scan/mon-khong-luu/them `{tenMon}` → 201 `{idMonAn, tenMon, trangThai, daTonTai, soLuotScanDaGan}`: tạo món `unverified` từ kết quả scan rồi `lam_giau_mon` chạy nền, gán các lượt scan cùng tên vào món. Món cùng tên đã có → `daTonTai=true`, chỉ gán lượt scan và **không** đổi trạng thái món (kể cả `hidden`) | admin |
 | GET | /admin/thong-ke (`soNgay` 1–90, mặc định 7) → `{tongQuan, goiYTheoNgay, topMonGoiY}` | admin |
 | POST, GET | /tro-chuyen (tạo cuộc trò chuyện → 201; danh sách `page`, `size`, mới nhất trước) | user |
 | GET, POST | /tro-chuyen/{id}/tin-nhan (GET: `Page[TinNhanOut]`; POST `{noiDung, viDo?, kinhDo?}` → `{tinNhanNguoiDung, traLoi, monAn, diaDiem}`; Gemini lỗi → 502 `CHATBOT_KHONG_KHA_DUNG`) | user |

@@ -31,3 +31,5 @@ class LichSuScan(Base):
     ngayTao: Mapped[datetime] = mapped_column(TIMESTAMP, nullable=False, server_default=func.now())
     # Người dùng xóa khỏi lịch sử: dòng vẫn giữ để đếm giới hạn scan/ngày và cho admin thống kê.
     daXoa: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("0"))
+    # Admin ẩn lượt scan khỏi danh sách "món scan không lưu" (khác daXoa: không ảnh hưởng lịch sử của người dùng).
+    daBoQua: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("0"))
