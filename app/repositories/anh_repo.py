@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.models.anh_dia_diem import AnhDiaDiem
 from app.models.anh_mon_an import AnhMonAn
+from app.models.dia_diem import DiaDiem
+from app.models.mon_an import MonAn
 
 
 def hash_url(url: str) -> str:
@@ -71,3 +73,24 @@ def list_dia_diem(db: Session, id_dia_diem: uuid.UUID) -> list[AnhDiaDiem]:
 
 def them_dia_diem(db: Session, id_dia_diem: uuid.UUID, anh: dict[str, Any]) -> bool:
     return _them(db, AnhDiaDiem, "idDiaDiem", id_dia_diem, anh)
+
+
+def dang_dung(db: Session, url: str) -> bool:
+    """URL có đang là ảnh bìa hoặc ảnh gallery của món/quán nào không."""
+    return any(
+        db.scalar(select(func.count()).select_from(cot.class_).where(cot == url))
+        for cot in (AnhMonAn.url, AnhDiaDiem.url, MonAn.hinhAnh, DiaDiem.hinhAnh)
+    )
+
+
+def go_url(db: Session, url: str) -> None:
+    """Xoá URL khỏi mọi gallery; món/quán dùng nó làm ảnh bìa thì lấy ảnh còn lại (không có thì để trống)."""
+    for model in (AnhMonAn, AnhDiaDiem):
+        for anh in db.scalars(select(model).where(model.url == url)).all():
+            db.delete(anh)
+    db.flush()
+    for model, list_anh, khoa in ((MonAn, list_mon, "idMonAn"), (DiaDiem, list_dia_diem, "idDiaDiem")):
+        for doi_tuong in db.scalars(select(model).where(model.hinhAnh == url)).all():
+            con_lai = list_anh(db, getattr(doi_tuong, khoa))
+            doi_tuong.hinhAnh = con_lai[0].url if con_lai else None
+    db.flush()

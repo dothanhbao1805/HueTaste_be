@@ -35,6 +35,7 @@
 | PATCH, DELETE | /admin/danh-muc/{idDanhMucMonAn} (còn món → 409 `DANH_MUC_IN_USE`) | admin |
 | GET, PUT | /users/me/nhu-cau (`?ngay=`, mặc định hôm nay) `{ngay?, buaAn, gioAn?, nganSach?, ghiChu?, nguyenLieuTranh?:[idNguyenLieu]}` upsert theo ngày+bữa (PUT ghi đè toàn bộ) | user |
 | DELETE | /users/me/nhu-cau/{idNhuCauTheoNgay} | user |
+| POST | /anh/bao-hong `{url}` → 202: app báo ảnh không tải được; chạy nền, server tải thử lại (chờ tối đa 3 phút) rồi mới xoá khỏi gallery/ảnh bìa; chỉ xét URL https đang có trong DB | public |
 | POST | /uploads (multipart `file`, `?loai=avatar\|mon_an`) → 201 `{url}`; JPEG/PNG/WEBP ≤ `UPLOAD_MAX_MB` | user |
 | POST | /users/me/avatar (multipart `file`) → `NguoiDungOut` | user |
 | POST | /scan (multipart `file`) → `ScanOut` `{trangThai: CO_TRONG_HE_THONG\|DANG_CAP_NHAT\|CHUA_XAC_MINH\|KHONG_LUU, monAn?, monTuongTu}`; không phải món ăn → 422 `KHONG_NHAN_DIEN_DUOC`; quá `SCAN_TOI_DA_MOI_NGAY` → 429 `SCAN_QUA_GIOI_HAN`; model lỗi hết → 502 `SCAN_KHONG_KHA_DUNG`. App nên thu ảnh về ~1024px trước khi gửi | user |

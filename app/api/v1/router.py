@@ -7,6 +7,7 @@ from app.api.v1.endpoints import (
     admin_thong_ke,
     admin_thu_thap,
     admin_users,
+    anh,
     auth,
     bao_cao,
     danh_gia,
@@ -33,6 +34,7 @@ api_router.include_router(goi_y.router)
 api_router.include_router(danh_gia.router)
 api_router.include_router(bao_cao.router)
 api_router.include_router(uploads.router)
+api_router.include_router(anh.router)
 api_router.include_router(scan.router)
 api_router.include_router(tro_chuyen.router)
 api_router.include_router(thong_bao.router)

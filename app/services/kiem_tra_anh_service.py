@@ -23,7 +23,7 @@ def _la_anh(dau: bytes) -> bool:
     )
 
 
-def kiem_tra(url: str) -> str:
+def kiem_tra(url: str, timeout: float = _TIMEOUT_GIAY, khi_qua_han: str = TAM_THOI) -> str:
     """Trả OK, HONG hoặc TAM_THOI. Không ném lỗi. Chỉ nhận https vì bản release chặn cleartext."""
     if not url.startswith("https://"):
         return HONG
@@ -33,7 +33,7 @@ def kiem_tra(url: str) -> str:
             "GET",
             url,
             headers={"User-Agent": _UA_APP, "Accept-Encoding": "identity"},
-            timeout=_TIMEOUT_GIAY,
+            timeout=timeout,
             follow_redirects=True,
         ) as r:
             if r.status_code == 429 or r.status_code >= 500:
@@ -46,6 +46,8 @@ def kiem_tra(url: str) -> str:
                     break
     except httpx.InvalidURL:
         return HONG
+    except httpx.ReadTimeout:  # đã kết nối được nhưng không trả dữ liệu
+        return khi_qua_han
     except httpx.HTTPError:
         return TAM_THOI
     return OK if _la_anh(dau) else HONG
