@@ -46,6 +46,12 @@ class Settings(BaseSettings):
     # Chatbot (function calling): thử lần lượt, lỗi/timeout chuyển ngay model kế vì người dùng đang chờ
     GEMINI_MODEL_CHAT: str = "gemini-3.5-flash-lite"
     CHAT_TIMEOUT_GIAY: float = 30.0
+    # RAG cho chatbot: embedding món/quán (bảng VectorNoiDung). Đổi model/số chiều thì chạy lại scripts.tao_vector
+    GEMINI_MODEL_EMBEDDING: str = "gemini-embedding-001"
+    EMBEDDING_SO_CHIEU: int = 768
+    # Độ giống (cosine) tối thiểu để coi là liên quan; chỉnh khi thử câu hỏi thật
+    # gemini-embedding-001 cho điểm dồn ~0.55-0.75: câu lạc đề ~0.60, câu đúng chủ đề >= 0.63 (đo thực tế 12/2026)
+    RAG_NGUONG_GIONG: float = 0.62
     SCAN_TOI_DA_MOI_NGAY: int = 30  # mỗi người dùng, chống đốt quota free và spam tạo món
     SCAN_CHO_LAM_GIAU_GIAY: int = 120  # quá thời gian này mà món vẫn unverified -> CHUA_XAC_MINH
     SERPER_API_KEY: str = ""  # serper.dev - tìm quán trên Google Maps

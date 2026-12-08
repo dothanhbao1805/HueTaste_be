@@ -2,7 +2,7 @@
 
 DB: MySQL 8, database **`huetaste`** (driver PyMySQL, URL `mysql+pymysql://user:pass@localhost:3306/huetaste?charset=utf8mb4`). Schema được tạo tay trong MySQL trước; models + migration `0001` mô tả lại đúng schema đó.
 
-## Bảng hiện có (24 bảng đồ án + `AnhMonAn`, `AnhDiaDiem` từ migration 0004 + `ThongBao` từ migration 0009, khớp MySQL `huetaste`)
+## Bảng hiện có (24 bảng đồ án + `AnhMonAn`, `AnhDiaDiem` từ migration 0004 + `ThongBao` từ migration 0009 + `VectorNoiDung` từ migration 0010, khớp MySQL `huetaste`)
 | Nhóm | Model (file trong `app/models/`) |
 |---|---|
 | Người dùng | `NguoiDung` (nguoi_dung), `TokenDatLaiMatKhau` (token_dat_lai_mat_khau) |
@@ -24,6 +24,8 @@ Migration `0004`: bảng `AnhMonAn`, `AnhDiaDiem` (nhiều ảnh phụ cho món/
 Migration `0005`: `NhuCauTheoNgay.gioAn` (TIME, giờ dự định ăn bữa đó), `NhuCauTheoNgay.nguyenLieuTranh` (TEXT, CSV `idNguyenLieu` cần tránh; `nhu_cau_repo.ghep_ids/tach_ids`). Không thêm bảng: lọc món bằng `MonAnNguyenLieu`.
 
 Migration `0009`: bảng `ThongBao` (ngoài tài liệu gốc) – thông báo cho người dùng: `loai` ∈ `LoaiThongBao` (`BAO_CAO`, `MON_SCAN`, `NHAC_BUA_AN`, `NGAY_RAM`, `THOI_TIET`), liên kết tùy chọn `idMonAn`/`idDiaDiem`/`idBaoCao` (FK `SET NULL`), `daDoc`, unique `(idNguoiDung, khoaChongTrung)` để thông báo theo giờ không bị tạo lặp.
+
+Migration `0010`: bảng `VectorNoiDung` (ngoài tài liệu gốc) – vector embedding cho RAG chatbot: `idMonAn` hoặc `idDiaDiem` (FK `CASCADE`, unique mỗi cột), `noiDungNhung`, `maBam`, `model`, `vector` (JSON trong TEXT). Xem `09-chatbot.md`.
 
 Migration `0006`, `0007`: hai cờ boolean trên `LichSuScan`, đừng lẫn nhau. `daXoa` = người dùng xóa lượt scan khỏi lịch sử của chính họ (dòng vẫn giữ để đếm giới hạn scan/ngày). `daBoQua` = admin ẩn lượt scan khỏi danh sách "món scan không lưu" (`GET /admin/scan/mon-khong-luu`), không ảnh hưởng lịch sử người dùng. Không thêm bảng: cờ gắn theo từng lượt scan nên người dùng scan lại món đó sau này thì tên hiện lại trong danh sách admin.
 

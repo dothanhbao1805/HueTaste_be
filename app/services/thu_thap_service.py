@@ -58,6 +58,7 @@ from app.services import (
     kiem_tra_anh_service,
     llm_service,
     serper_service,
+    vector_service,
     wikipedia_service,
 )
 
@@ -707,6 +708,16 @@ def _tim_quan_cho_mon(
 # ---------------------------------------------------------------- điểm vào chung
 
 
+def _cap_nhat_vector_an_toan(db: Session) -> None:
+    """Nhúng món/quán vừa thu thập cho chatbot tìm theo nghĩa (vector_service tự log kết quả); lỗi embedding không
+    làm hỏng kết quả thu thập, lần chạy sau hoặc scripts.tao_vector sẽ nhúng bù."""
+    try:
+        vector_service.cap_nhat_chi_muc(db)
+    except Exception:
+        db.rollback()
+        logger.exception("Lỗi khi cập nhật chỉ mục vector")
+
+
 def chay(
     loai: LoaiThuThap,
     so_mon: int | None = None,
@@ -741,6 +752,7 @@ def chay(
                     ket_qua["diaDiem"] = thu_thap_dia_diem(db, settings.THU_THAP_QUAN_MOI_MON, han_chot)
             if any(isinstance(v, dict) and v.get("hetGio") for v in ket_qua.values()):
                 ket_qua["hetGio"] = True
+            _cap_nhat_vector_an_toan(db)
         except ExternalServiceError as e:
             db.rollback()
             logger.error("Dừng thu thập: %s", e.message)

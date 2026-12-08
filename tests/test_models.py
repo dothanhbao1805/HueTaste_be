@@ -7,9 +7,9 @@ from app.db.base import Base
 from app.models import DanhMucMonAn, DiaDiem, MonAn, MonAnDiaDiem, NguoiDung, SoThich, SoThichNguoiDung
 
 
-def test_du_27_bang():
+def test_du_28_bang():
     # 24 bảng đồ án + AnhMonAn, AnhDiaDiem (migration 0004) + ThongBao (migration 0009)
-    assert len(Base.metadata.tables) == 27
+    assert len(Base.metadata.tables) == 28
 
 
 def test_uuid_luu_char36_co_gach_noi(db_session):

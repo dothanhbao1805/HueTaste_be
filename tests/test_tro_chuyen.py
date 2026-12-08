@@ -84,7 +84,7 @@ def test_ai_tra_text_thang_luu_2_tin(client, user_token, db_session, gia_gemini)
     assert len(gia_gemini.cuoc_goi) == 1
     assert "HueTaste" in gia_gemini.cuoc_goi[0]["system"]
     assert {t["name"] for t in gia_gemini.cuoc_goi[0]["tools"]} == {
-        "goi_y_mon_an", "tim_dia_diem", "tim_mon_an", "chi_tiet_mon_an", "chi_tiet_dia_diem",
+        "goi_y_mon_an", "tim_dia_diem", "tim_mon_an", "tim_theo_y_nghia", "chi_tiet_mon_an", "chi_tiet_dia_diem",
     }
 
 
@@ -332,7 +332,7 @@ def test_gemini_chat_thu_model_ke_tiep(monkeypatch):
     assert kq == parts
     assert [u.split("/models/")[1].split(":")[0] for u, _ in da_goi] == ["m1", "m2"]
     assert da_goi[0][1]["systemInstruction"]["parts"][0]["text"] == "sys"
-    assert len(da_goi[0][1]["tools"][0]["functionDeclarations"]) == 5
+    assert len(da_goi[0][1]["tools"][0]["functionDeclarations"]) == len(tro_chuyen_service.TOOLS)
 
     monkeypatch.setattr(gemini_service.httpx, "post", lambda *a, **k: R(500, {}))
     with pytest.raises(ExternalServiceError) as e:

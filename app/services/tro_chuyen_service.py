@@ -30,7 +30,7 @@ from app.schemas.tro_chuyen import (
     TinNhanOut,
     TraLoiOut,
 )
-from app.services import dia_diem_service, gemini_service, goi_y_service, mon_an_service
+from app.services import dia_diem_service, gemini_service, goi_y_service, mon_an_service, vector_service
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +103,26 @@ TOOLS: list[dict[str, Any]] = [
                 "tuKhoa": {"type": "STRING", "description": "Tên món ăn"},
                 "nguyenLieu": {"type": "STRING", "description": "Nguyên liệu chính, ví dụ: tôm, thịt bò"},
             },
+        },
+    },
+    {
+        "name": "tim_theo_y_nghia",
+        "description": (
+            "Tìm món/quán theo Ý NGHĨA khi người dùng mô tả nhu cầu, cảm giác hay hoàn cảnh mà không nêu tên món, "
+            "ví dụ 'món ấm bụng ngày mưa', 'đồ ăn nhẹ thanh mát', 'quán có món chay'. "
+            "Nếu người dùng nêu đúng tên món/quán thì dùng tim_mon_an / tim_dia_diem."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "cauHoi": {"type": "STRING", "description": "Nhu cầu của người dùng, viết lại ngắn gọn rõ nghĩa"},
+                "loai": {
+                    "type": "STRING",
+                    "enum": ["mon_an", "dia_diem", "tat_ca"],
+                    "description": "Tìm món, quán hay cả hai (mặc định mon_an)",
+                },
+            },
+            "required": ["cauHoi"],
         },
     },
     {
@@ -301,6 +321,27 @@ class _PhienTool:
         if not page.items:
             return {"monAn": [], "ghiChu": "Không tìm thấy món phù hợp trong dữ liệu của ứng dụng"}
         return {"monAn": [_mon_rut_gon(m) for m in page.items], "tong": page.total}
+
+    def _tim_theo_y_nghia(self, a: dict[str, Any]) -> dict[str, Any]:
+        cau_hoi = str(a.get("cauHoi") or "").strip()[:500]
+        if not cau_hoi:
+            return {"loi": "Cần mô tả nhu cầu để tìm"}
+        loai = a.get("loai") if a.get("loai") in ("mon_an", "dia_diem", "tat_ca") else "mon_an"
+        mon, quan = vector_service.tim(
+            self.db, cau_hoi, tim_mon=loai != "dia_diem", tim_quan=loai != "mon_an", so_ket_qua=SO_KET_QUA_TOOL
+        )
+        ds_mon = [MonAnOut.model_validate(m) for m, _ in mon]
+        ds_quan = [dia_diem_service.dia_diem_out(q) for q, _ in quan]
+        for m in ds_mon:
+            self._them_mon(m)
+        for q in ds_quan:
+            self._them_quan(q)
+        if not ds_mon and not ds_quan:
+            return {"monAn": [], "diaDiem": [], "ghiChu": "Không có món/quán nào đủ phù hợp trong dữ liệu của ứng dụng"}
+        return {
+            "monAn": [_mon_rut_gon(o, doPhuHop=f"{round(d * 100)}%") for o, (_, d) in zip(ds_mon, mon)],
+            "diaDiem": [_quan_rut_gon(o, doPhuHop=f"{round(d * 100)}%") for o, (_, d) in zip(ds_quan, quan)],
+        }
 
     def _chi_tiet_mon_an(self, a: dict[str, Any]) -> dict[str, Any]:
         id_mon = _uuid(a.get("idMonAn")) if a.get("idMonAn") else None

@@ -15,7 +15,15 @@ Tối đa `MAX_VONG_TOOL`=3 vòng gọi tool; vòng cuối không đưa tool đ�
 | `goi_y_mon_an` (`nganSach`, `soThich`, `buaAn`, `soMon`, `soDiaDiem`) | Gọi `goi_y_service.goi_y`; `soThich` đi vào `ghiChu` (cùng bộ từ khoá "cay", "ít cay", "nước dùng"…), vị trí lấy từ request. Tạo `NguCanh` + `GoiY` như `POST /goi-y` |
 | `tim_dia_diem` (`tuKhoa`, `ganToi`) | `dia_diem_service.search`: theo tên quán, gộp thêm quán bán món có tên đó; `ganToi` (bán kính 3 km) cần `viDo/kinhDo`, không có thì báo model nhờ người dùng bật định vị |
 | `tim_mon_an` (`tuKhoa`, `nguyenLieu`) | `mon_an_service.search` |
+| `tim_theo_y_nghia` (`cauHoi`, `loai` ∈ mon_an/dia_diem/tat_ca) | RAG: `vector_service.tim` – tìm theo ý nghĩa khi người dùng mô tả nhu cầu/cảm giác chứ không nêu tên món. Trả `doPhuHop` (%) và thẻ món/quán (không lưu `GoiY`) |
 | `chi_tiet_mon_an` / `chi_tiet_dia_diem` (id hoặc tên) | `get_chi_tiet` |
+
+## RAG (tìm theo ý nghĩa)
+
+- Bảng `VectorNoiDung` (migration 0010): mỗi món/quán active có một dòng gồm `noiDungNhung` (đoạn văn mô tả, do `vector_service.van_ban_mon/van_ban_quan` ghép từ danh mục, nguyên liệu, hương vị, chế độ ăn, buổi, thời tiết, giá / món quán bán), `vector` (JSON, đã chuẩn hoá độ dài 1), `maBam` (sha256 nội dung), `model` (`GEMINI_MODEL_EMBEDDING:EMBEDDING_SO_CHIEU`).
+- Lập chỉ mục: `vector_service.cap_nhat_chi_muc` chỉ nhúng món/quán mới hoặc đổi `maBam`/`model`. Gọi tự động cuối pipeline thu thập (`thu_thap_service._cap_nhat_vector_an_toan`, lỗi chỉ log) hoặc tay: `python -m scripts.tao_vector`.
+- Tìm: nhúng câu hỏi (`RETRIEVAL_QUERY`), cosine = tích vô hướng với mọi vector cùng model (Python thuần, đủ cho vài nghìn dòng), lọc `>= RAG_NGUONG_GIONG`, lấy top-K; món/quán ẩn/unverified bị lọc lúc truy vấn.
+- Embedding: `embedding_service.nhung` (Gemini `batchEmbedContents`). Test dùng embedding giả autouse trong `tests/conftest.py`.
 
 ## Lưu tin nhắn
 - Người dùng: `nguoiGui="NGUOI_DUNG"`, `loaiNoiDung="text"`. Lưu và commit **trước** khi gọi Gemini nên Gemini lỗi thì tin vẫn còn, không lưu câu trả lời (text rỗng cũng coi là lỗi `CHATBOT_TRA_LOI_RONG`). Nếu tin text cuối của cuộc là chính câu hỏi này (chưa được trả lời, app đang "Thử lại") thì dùng lại tin đó, không lưu thêm.

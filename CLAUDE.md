@@ -18,7 +18,7 @@ Quy tắc cốt lõi:
 - Báo cáo: món `VI_PHAM` bị gỡ khỏi quán (xóa `MonAnDiaDiem`), pipeline kiểm tra `bao_cao_repo.mon_bi_go` để không gắn lại; admin có thể ẩn quán.
 - Scan ảnh `POST /scan` (`scan_service`, dùng chung model/timeout với chatbot: `GEMINI_MODEL_CHAT`, `CHAT_TIMEOUT_GIAY`): món Huế chưa có -> tạo `unverified` + `thu_thap_service.lam_giau_mon` chạy nền; xem `claude/08-pipeline-va-goi-y.md`.
 - Món scan không lưu (`/admin/scan/mon-khong-luu`): admin bỏ qua (cờ `LichSuScan.daBoQua`) hoặc thêm vào hệ thống (`/them` – tạo món `unverified` + làm giàu nền, gán các lượt scan cùng tên vào món).
-- Chatbot `/tro-chuyen` (`tro_chuyen_service`, Gemini function calling, model `GEMINI_MODEL_CHAT`): món/quán lấy từ DB qua tool, xem `claude/09-chatbot.md`.
+- Chatbot `/tro-chuyen` (`tro_chuyen_service`, Gemini function calling, model `GEMINI_MODEL_CHAT`): món/quán lấy từ DB qua tool, xem `claude/09-chatbot.md`. RAG: tool `tim_theo_y_nghia` tìm theo ý nghĩa qua `vector_service` (bảng `VectorNoiDung`, embedding Gemini); lập chỉ mục tự chạy cuối pipeline hoặc `python -m scripts.tao_vector`.
 - Đăng nhập Google `POST /auth/google` (`google_service` kiểm ID token qua tokeninfo, `auth_service.login_google`): định danh theo email, không thêm cột DB; cần `GOOGLE_CLIENT_ID` (Web Client ID).
 - Thông báo `/users/me/thong-bao` (`thong_bao_service`, bảng `ThongBao`): báo cáo đã xử lý (`bao_cao_service.xu_ly`) và món scan được xác minh (`thu_thap_service._bao_mon_scan`) tạo ngay; nhắc bữa ăn (30 phút trước `gioAn`), ngày rằm/mùng 1 (từ 6h) và gợi ý theo thời tiết (từ 7h, 1 lần/ngày, gọi `goi_y`) tạo khi app hỏi (`tao_den_han`), `khoaChongTrung` chặn lặp. App tự hỏi định kỳ (không có FCM).
 - Chưa làm: đổi ngôn ngữ.
