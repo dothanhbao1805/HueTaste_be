@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -18,7 +18,8 @@ class LanThuThapOut(BaseModel):
     soMon: int | None = None  # số món yêu cầu (đã áp mặc định); None khi chỉ thu thập địa điểm
     batDau: datetime
     ketThuc: datetime | None = None  # None khi đang chạy
-    ketQua: dict[str, Any] | None = None  # {monAn: {...}, diaDiem: {...}, loi?: str} như thu_thap_service.chay
+    giaiDoan: Literal["thu_thap", "dich"] | None = None
+    ketQua: dict[str, Any] | None = None  # kết quả từng bước và cờ lỗi như thu_thap_service.chay
 
 
 class MonThuThapOut(BaseModel):

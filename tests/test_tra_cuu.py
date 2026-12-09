@@ -140,7 +140,9 @@ def test_so_thich_cua_toi(client, db_session, user_token):
 def test_admin_thu_thap(client, admin_user, user_token, monkeypatch):
     goi = []
     monkeypatch.setattr(
-        thu_thap_service, "chay", lambda loai, so_mon=None, **kw: goi.append((loai, so_mon, kw["toi_da_phut"]))
+        thu_thap_service,
+        "chay",
+        lambda loai, so_mon=None, **kw: goi.append((loai, so_mon, kw["toi_da_phut"], kw["dich_sau_thu_thap"])),
     )
     assert client.post(f"{API}/admin/thu-thap", json={}, headers=auth_header(user_token)).status_code == 403
 
@@ -149,7 +151,7 @@ def test_admin_thu_thap(client, admin_user, user_token, monkeypatch):
     ).json()["accessToken"]
     r = client.post(f"{API}/admin/thu-thap", json={"loai": "mon_an", "soMon": 20}, headers=auth_header(token))
     # lần chạy từ trang admin luôn mang giới hạn thời gian cấu hình
-    assert r.status_code == 202 and goi == [("mon_an", 20, settings.THU_THAP_TOI_DA_PHUT)]
+    assert r.status_code == 202 and goi == [("mon_an", 20, settings.THU_THAP_TOI_DA_PHUT, True)]
 
 
 def test_admin_thu_thap_trang_thai(client, admin_user, user_token, db_session, monkeypatch):

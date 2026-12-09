@@ -17,6 +17,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.chuan_hoa import chuan_hoa_ten, do_tuong_dong
 from app.core.config import settings
@@ -55,6 +56,7 @@ from app.schemas.thu_thap import (
 )
 from app.services import (
     danh_gia_service,
+    dich_mon_an_service,
     kiem_tra_anh_service,
     llm_service,
     serper_service,
@@ -268,6 +270,11 @@ def _cap_nhat_mon(db: Session, mon: MonAn, fields: dict[str, Any], id_danh_muc: 
     page_id = fields.pop("maWikipedia")
     if page_id and mon.maWikipedia is None and mon_an_repo.get_by_wiki(db, page_id) is None:
         mon.maWikipedia = page_id
+    if fields.get("moTa") is not None and fields["moTa"] != mon.moTa:
+        mon.tenHienThiEn = mon.moTaEn = None
+        # Ghi NULL kể cả khi session đọc món trước lúc worker lưu bản dịch.
+        flag_modified(mon, "tenHienThiEn")
+        flag_modified(mon, "moTaEn")
     for k, v in fields.items():
         if v is not None and k != "tenMon":
             setattr(mon, k, v)
@@ -723,11 +730,13 @@ def chay(
     so_mon: int | None = None,
     session_factory: Callable[[], Session] = SessionLocal,
     toi_da_phut: int | None = None,
+    *,
+    dich_sau_thu_thap: bool = False,
 ) -> dict[str, Any] | None:
     """Dùng chung cho worker, CLI và endpoint admin. None nếu đang có lần chạy khác giữ khoá.
 
-    toi_da_phut (chỉ endpoint admin truyền): giới hạn thời gian cho CẢ lần chạy; hết giờ thì bỏ phần còn lại
-    và ket_qua có hetGio=True. None/0 = không giới hạn (worker, CLI)."""
+    toi_da_phut giới hạn bước thu thập và mỗi bước dịch có cùng thời lượng tính từ lúc bắt đầu dịch.
+    Thu thập hết giờ thì ket_qua có hetGio=True. None/0 = không giới hạn."""
     global _lan_cuoi
     han_chot = time.monotonic() + toi_da_phut * 60 if toi_da_phut else None
     co_mon = loai in (LoaiThuThap.MON_AN, LoaiThuThap.TAT_CA)
@@ -738,7 +747,8 @@ def chay(
             return None
         ghi: dict[str, dict[Any, bool]] = {"monAn": {}, "diaDiem": {}}
         _lan_cuoi = {
-            "loai": loai, "soMon": so_mon, "batDau": datetime.now(), "ketThuc": None, "ketQua": None, "ghi": ghi,
+            "loai": loai, "soMon": so_mon, "batDau": datetime.now(), "ketThuc": None,
+            "giaiDoan": "thu_thap", "ketQua": None, "ghi": ghi,
         }
         token_ghi = _ghi_lan_chay.set(ghi)
         ket_qua: dict[str, Any] = {}
@@ -759,8 +769,24 @@ def chay(
             ket_qua["loi"] = e.message
         finally:
             _ghi_lan_chay.reset(token_ghi)
-            # lỗi bất ngờ vẫn đánh dấu kết thúc, không để trạng thái "đang chạy" mãi
-            _lan_cuoi = {**_lan_cuoi, "ketThuc": datetime.now(), "ketQua": ket_qua}
+            try:
+                if dich_sau_thu_thap:
+                    ket_qua["dichMonAn"] = {"daDich": 0, "chuaDich": 0}
+                    if ghi["monAn"]:
+                        _lan_cuoi = {**_lan_cuoi, "giaiDoan": "dich"}
+                        # Giải phóng giao dịch thu thập trước khi dịch bằng các session riêng.
+                        db.rollback()
+                        han_dich = time.monotonic() + toi_da_phut * 60 if toi_da_phut else None
+                        so = dich_mon_an_service.chay(
+                            session_factory, ids_mon=tuple(ghi["monAn"]), han_chot=han_dich
+                        )
+                        ket_qua["dichMonAn"] = {"daDich": so["da_dich"], "chuaDich": so["chua_dich"]}
+            except Exception:
+                logger.exception("Lỗi khi dịch món ăn sau thu thập")
+                ket_qua.pop("dichMonAn", None)
+                ket_qua["loiDichMonAn"] = True
+            finally:
+                _lan_cuoi = {**_lan_cuoi, "giaiDoan": None, "ketThuc": datetime.now(), "ketQua": ket_qua}
         logger.info("Kết quả thu thập: %s", ket_qua)
         return ket_qua
 

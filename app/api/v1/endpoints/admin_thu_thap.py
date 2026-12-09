@@ -25,7 +25,11 @@ def bat_dau_thu_thap(body: YeuCauThuThap, background_tasks: BackgroundTasks, db:
         raise ConflictError("Đang có tiến trình thu thập chạy, thử lại sau khi xong", "THU_THAP_DANG_CHAY")
     # Chạy sau khi trả response; thu_thap_service.chay tự mở session riêng và giữ khoá GET_LOCK
     background_tasks.add_task(
-        thu_thap_service.chay, body.loai, body.soMon, toi_da_phut=settings.THU_THAP_TOI_DA_PHUT
+        thu_thap_service.chay,
+        body.loai,
+        body.soMon,
+        toi_da_phut=settings.THU_THAP_TOI_DA_PHUT,
+        dich_sau_thu_thap=True,
     )
     return Message(message="Đã bắt đầu thu thập dữ liệu, xem tiến độ ở GET /admin/thu-thap/trang-thai")
 

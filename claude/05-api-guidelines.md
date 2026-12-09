@@ -27,8 +27,8 @@
 | GET | /dia-diem/noi-bat (`size` 1–20, mặc định 5): quán ACTIVE có điểm, quán có ảnh trước, xếp theo điểm có trọng số số lượt đánh giá | public |
 | GET, PUT | /users/me/so-thich `{soThich:[{idSoThich,mucDo}]}`, /users/me/che-do-an `{cheDoAn:[{idCheDoAn,ghiChu}]}` | user |
 | POST | /goi-y `{viDo,kinhDo,buaAn,nganSach,ghiChu,nguyenLieuTranh,soMon,soDiaDiem}` | user |
-| POST | /admin/thu-thap `{loai: mon_an\|dia_diem\|tat_ca, soMon}` → 202; đang có lần chạy giữ khoá (kể cả worker) → 409 `THU_THAP_DANG_CHAY`; tối đa `THU_THAP_TOI_DA_PHUT` phút (mặc định 5), hết giờ thì `ketQua.hetGio=true` và phần còn lại bị bỏ | admin |
-| GET | /admin/thu-thap/trang-thai → `{dangChay, lanCuoi: {loai, soMon, batDau, ketThuc, ketQua} \| null}`; `dangChay` theo `IS_FREE_LOCK` (thấy cả worker), `lanCuoi` chỉ nhớ trong RAM tiến trình API (mất khi restart) | admin |
+| POST | /admin/thu-thap `{loai: mon_an\|dia_diem\|tat_ca, soMon}` → 202; đang có lần chạy giữ khoá (kể cả worker) → 409 `THU_THAP_DANG_CHAY`; bước thu thập và bước dịch dùng giới hạn riêng `THU_THAP_TOI_DA_PHUT` (mặc định 5 phút mỗi bước), thu thập hết giờ thì `ketQua.hetGio=true` và phần còn lại bị bỏ | admin |
+| GET | /admin/thu-thap/trang-thai → `{dangChay, lanCuoi: {loai, soMon, batDau, ketThuc, giaiDoan, ketQua} \| null}`; `dangChay` theo `IS_FREE_LOCK` (thấy cả worker), `lanCuoi` có thống kê dịch tại ketQua.dichMonAn và chỉ nhớ trong RAM tiến trình API (mất khi restart) | admin |
 | GET | /admin/thu-thap/ket-qua → `{monAn: [{idMonAn, tenMon, hinhAnh, tenDanhMuc, trangThai, moi}], diaDiem: [{idDiaDiem, tenDiaDiem, diaChi, anhUrl, trangThai, moi}]}`: món/quán lần chạy gần nhất tạo mới (`moi=true`) hoặc cập nhật, mới trước; xem được cả lúc đang chạy; ghi nhận bằng `ContextVar` trong `chay()` (không tính món làm giàu từ scan) | admin |
 | GET | /admin/thu-thap/mon-an/{id}, /admin/thu-thap/dia-diem/{id} → chi tiết như `/mon-an/{id}`, `/dia-diem/{id}` kèm `trangThai`; xem được cả `unverified`/`hidden` (API công khai trả 404) | admin |
 | GET, POST | /admin/danh-muc (`soMon` kèm theo; trùng tên 409 `DANH_MUC_EXISTS`) | admin |

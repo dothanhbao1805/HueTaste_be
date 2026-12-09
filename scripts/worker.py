@@ -11,7 +11,7 @@ from apscheduler.triggers.cron import CronTrigger
 
 from app.core.config import settings
 from app.core.constants import LoaiThuThap
-from app.services import thu_thap_service
+from app.services import dich_mon_an_service, thu_thap_service
 
 TZ = "Asia/Ho_Chi_Minh"
 
@@ -41,6 +41,14 @@ def main() -> None:
         max_instances=1,
         coalesce=True,
         misfire_grace_time=6 * 3600,  # máy ngủ đúng giờ hẹn thì vẫn chạy bù khi thức dậy (trong 6 giờ)
+    )
+    scheduler.add_job(
+        dich_mon_an_service.chay,
+        "interval",
+        minutes=15,
+        id="dich_mon_an",
+        max_instances=1,
+        coalesce=True,
     )
     if args.chay_ngay:
         thu_thap_service.chay(LoaiThuThap.TAT_CA)

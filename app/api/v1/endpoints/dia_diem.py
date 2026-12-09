@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
 
-from app.api.deps import DbSession, OptionalUser
+from app.api.deps import ContentLanguage, DbSession, OptionalUser
 from app.schemas.common import Page
 from app.schemas.danh_gia import TrangDanhGiaOut
 from app.schemas.mon_an import DiaDiemChiTietOut, DiaDiemOut
@@ -46,8 +46,8 @@ def list_noi_bat(db: DbSession, size: Annotated[int, Query(ge=1, le=20)] = 5):
 
 
 @router.get("/{id_dia_diem}", response_model=DiaDiemChiTietOut)
-def get_dia_diem(id_dia_diem: uuid.UUID, db: DbSession, user: OptionalUser):
-    return dia_diem_service.get_chi_tiet(db, id_dia_diem, user)
+def get_dia_diem(id_dia_diem: uuid.UUID, db: DbSession, user: OptionalUser, ngon_ngu: ContentLanguage):
+    return dia_diem_service.get_chi_tiet(db, id_dia_diem, user, ngon_ngu=ngon_ngu)
 
 
 @router.get("/{id_dia_diem}/danh-gia", response_model=TrangDanhGiaOut)

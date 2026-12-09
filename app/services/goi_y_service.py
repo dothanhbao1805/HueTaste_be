@@ -310,7 +310,7 @@ def _nap_du_lieu_mon(db: Session, user: NguoiDung) -> list[DuLieuMon]:
     ]
 
 
-def goi_y(db: Session, user: NguoiDung, req: YeuCauGoiY) -> KetQuaGoiYOut:
+def goi_y(db: Session, user: NguoiDung, req: YeuCauGoiY, *, ngon_ngu: str = "vi") -> KetQuaGoiYOut:
     req = ngu_canh_service.bo_sung_tu_nhu_cau(db, user, req)
     nc_row = ngu_canh_service.tao_ngu_canh(db, user, req)
     nc = NguCanhCham(
@@ -360,7 +360,7 @@ def goi_y(db: Session, user: NguoiDung, req: YeuCauGoiY) -> KetQuaGoiYOut:
         mon_out.append(
             MonGoiYOut(
                 idGoiY=gy.idGoiY,
-                monAn=MonAnOut.model_validate(d.du_lieu.mon),
+                monAn=MonAnOut.theo_ngon_ngu(d.du_lieu.mon, ngon_ngu),
                 diemSo=d.tong,
                 thuHang=hang,
                 lyDoGiaiThich=ly_do,
@@ -386,7 +386,7 @@ def goi_y(db: Session, user: NguoiDung, req: YeuCauGoiY) -> KetQuaGoiYOut:
                 diemSo=q.tong,
                 thuHang=hang,
                 lyDoGiaiThich=ly_do,
-                monLienQuan=[MonAnOut.model_validate(m.du_lieu.mon) for m in q.mon[:3]],
+                monLienQuan=[MonAnOut.theo_ngon_ngu(m.du_lieu.mon, ngon_ngu) for m in q.mon[:3]],
             )
         )
     db.commit()

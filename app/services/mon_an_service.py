@@ -48,12 +48,15 @@ def search(
     sap_xep: str,
     page: int,
     size: int,
+    ngon_ngu: str = "vi",
 ) -> Page[MonAnTimKiemOut]:
     rows, total = mon_an_repo.search(
         db, q=q, id_danh_muc=id_danh_muc, nguyen_lieu=nguyen_lieu, sap_xep=sap_xep, page=page, size=size
     )
     items = [
-        MonAnTimKiemOut.model_validate(mon).model_copy(update={"soQuan": so_quan, "laMonTieuBieu": tieu_bieu})
+        MonAnTimKiemOut.theo_ngon_ngu(mon, ngon_ngu).model_copy(
+            update={"soQuan": so_quan, "laMonTieuBieu": tieu_bieu}
+        )
         for mon, so_quan, tieu_bieu in rows
     ]
     return Page[MonAnTimKiemOut](items=items, total=total, page=page, size=size)
@@ -66,8 +69,10 @@ def get_active(db: Session, id_mon: uuid.UUID) -> MonAn:
     return mon
 
 
-def get_chi_tiet(db: Session, id_mon: uuid.UUID, user: NguoiDung | None = None) -> MonAnChiTietOut:
-    return _chi_tiet(db, get_active(db, id_mon), user)
+def get_chi_tiet(
+    db: Session, id_mon: uuid.UUID, user: NguoiDung | None = None, *, ngon_ngu: str = "vi"
+) -> MonAnChiTietOut:
+    return _chi_tiet(db, get_active(db, id_mon), user, ngon_ngu)
 
 
 def get_chi_tiet_admin(db: Session, id_mon: uuid.UUID) -> dict:
@@ -78,7 +83,7 @@ def get_chi_tiet_admin(db: Session, id_mon: uuid.UUID) -> dict:
     return {**_chi_tiet(db, mon, None).model_dump(), "trangThai": mon.trangThai}
 
 
-def _chi_tiet(db: Session, mon: MonAn, user: NguoiDung | None) -> MonAnChiTietOut:
+def _chi_tiet(db: Session, mon: MonAn, user: NguoiDung | None, ngon_ngu: str = "vi") -> MonAnChiTietOut:
     id_mon = mon.idMonAn
     danh_muc = danh_muc_repo.get_by_id(db, mon.idDanhMucMonAn)
     nguyen_lieu = [
@@ -104,7 +109,7 @@ def _chi_tiet(db: Session, mon: MonAn, user: NguoiDung | None) -> MonAnChiTietOu
     if mon.hinhAnh and all(a.url != mon.hinhAnh for a in anh):
         anh.insert(0, AnhOut(url=mon.hinhAnh))  # ảnh bìa luôn đứng đầu gallery
     return MonAnChiTietOut(
-        **MonAnOut.model_validate(mon).model_dump(),
+        **MonAnOut.theo_ngon_ngu(mon, ngon_ngu).model_dump(),
         anh=anh,
         danhMuc=DanhMucOut.model_validate(danh_muc) if danh_muc else None,
         nguyenLieu=nguyen_lieu,

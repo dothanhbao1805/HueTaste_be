@@ -2,7 +2,7 @@ import uuid
 
 from fastapi import APIRouter, status
 
-from app.api.deps import CurrentUser, DbSession
+from app.api.deps import ContentLanguage, CurrentUser, DbSession
 from app.core.constants import LoaiGoiY
 from app.schemas.common import Message
 from app.schemas.yeu_thich import ThemYeuThich, YeuThichOut
@@ -12,8 +12,8 @@ router = APIRouter(prefix="/users/me/yeu-thich", tags=["Yêu thích"])
 
 
 @router.get("", response_model=YeuThichOut)
-def list_yeu_thich(user: CurrentUser, db: DbSession, loai: LoaiGoiY | None = None):
-    return yeu_thich_service.list_cua_toi(db, user, loai)
+def list_yeu_thich(user: CurrentUser, db: DbSession, ngon_ngu: ContentLanguage, loai: LoaiGoiY | None = None):
+    return yeu_thich_service.list_cua_toi(db, user, loai, ngon_ngu=ngon_ngu)
 
 
 @router.post("", response_model=Message, status_code=status.HTTP_201_CREATED)

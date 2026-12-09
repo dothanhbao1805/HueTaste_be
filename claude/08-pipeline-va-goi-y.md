@@ -5,7 +5,7 @@
 - **Worker** `python -m scripts.worker [--chay-ngay]`: APScheduler, tiến trình riêng, không chạy chung uvicorn. Lịch đặt trong `.env`: `LICH_MON_AN` (mặc định 03:00 ngày 1 hằng tháng), `LICH_DIA_DIEM` (03:00 thứ Hai).
 - **CLI** `python -m scripts.thu_thap_du_lieu --mon-an --so-mon 20` hoặc `--dia-diem`.
 - **Admin** `POST /api/v1/admin/thu-thap` `{loai, soMon}`: chạy bằng BackgroundTasks, trả 202; đang có lần chạy → 409 `THU_THAP_DANG_CHAY`; trạng thái ở `GET /admin/thu-thap/trang-thai`.
-  - **Giới hạn thời gian `THU_THAP_TOI_DA_PHUT`** (mặc định 5, 0 = tắt): chỉ lần chạy của admin (truyền `toi_da_phut` vào `chay`), tính cho cả lần chạy. `_het_gio(han_chot)` kiểm tra ở ranh giới lô món / món, nên vượt được vài chục giây (mỗi lần gọi dịch vụ ngoài tối đa `HTTP_TIMEOUT_GIAY`). Hết giờ: bước đó thêm `hetGio=1, daXuLy` vào thống kê (quán thêm `tongMon`), bước sau bị bỏ, `ketQua.hetGio=True`; dữ liệu đã lưu giữ nguyên. Worker/CLI không giới hạn.
+  - **Giới hạn thời gian `THU_THAP_TOI_DA_PHUT`** (mặc định 5, 0 = tắt): chỉ lần chạy của admin (truyền `toi_da_phut` vào `chay`), tính riêng cho bước thu thập và bước dịch. `_het_gio(han_chot)` kiểm tra ở ranh giới lô món / món, nên vượt được vài chục giây (mỗi lần gọi dịch vụ ngoài tối đa `HTTP_TIMEOUT_GIAY`). Hết giờ: bước đó thêm `hetGio=1, daXuLy` vào thống kê (quán thêm `tongMon`), bước sau bị bỏ, `ketQua.hetGio=True`; dữ liệu đã lưu giữ nguyên. Worker/CLI không giới hạn.
 
 ### LLM (`app/services/llm_service.py`)
 - Thử lần lượt các nhà cung cấp; chưa có key thì bỏ qua, lỗi thì chuyển sang bên kế tiếp. Không có key nào → lỗi `LLM_NOT_CONFIGURED`.
@@ -115,3 +115,15 @@ App gọi `GET /scan/{id}` khi `DANG_CAP_NHAT`. Trạng thái "đang tìm hiểu
 Chống lạm dụng quota free: `SCAN_TOI_DA_MOI_NGAY` lượt/người/ngày (429 `SCAN_QUA_GIOI_HAN`). Admin xem món hay bị scan mà không lưu ở `GET /admin/scan/mon-khong-luu`.
 
 **Admin xử lý món scan không lưu** (`scan_service.dat_bo_qua` / `them_vao_he_thong`): *bỏ qua* chỉ bật cờ `LichSuScan.daBoQua` để ẩn khỏi danh sách; *thêm vào hệ thống* dùng lại `_tao_mon` + `_len_lich_lam_giau` nên món đi đúng luồng món Huế mới từ scan — tạo `unverified` rồi `lam_giau_mon`, và **có thể thành `active`** nếu Wikipedia xác minh được hoặc Serper có quán mang tên món (lưu ý: món này vốn bị model đánh giá không đặc trưng Huế). Các lượt scan cùng tên được gán `idMonAn` nên rời danh sách và hiện đúng món trong lịch sử của người dùng.
+
+## Bản dịch tiếng Anh của món ăn
+
+Sau khi áp dụng migration 0011, chạy `python -m scripts.dich_mon_an` để bổ sung bản dịch cho món active.
+Cần cấu hình GEMINI_API_KEY. Khi admin bấm thu thập, tác vụ nền dịch các món đủ điều kiện vừa được ghi nhận
+trong chính lượt đó, kể cả món được xác minh nhờ bước tìm quán. Bước dịch có thời lượng riêng theo
+THU_THAP_TOI_DA_PHUT và kiểm tra hạn trước mỗi lô. Trạng thái báo giaiDoan=dich trong lúc dịch. Kết quả
+có dichMonAn gồm daDich và chuaDich, hoặc loiDichMonAn khi không lấy được thống kê.
+Worker chạy mỗi 15 phút để dịch bù các món còn thiếu.
+Dữ liệu gốc vẫn là tenMon và moTa, dùng cho chống trùng, gợi ý và đối chiếu nguồn.
+Các API tra cứu, gợi ý, yêu thích và thực đơn quán trả thêm tenHienThi và moTaHienThi theo
+Accept-Language. Nếu thiếu bản dịch, API dùng giá trị tiếng Việt.

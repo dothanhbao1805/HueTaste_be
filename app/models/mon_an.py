@@ -30,6 +30,8 @@ class MonAn(Base):
     )
     tenMon: Mapped[str] = mapped_column(String(255), nullable=False)
     moTa: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tenHienThiEn: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    moTaEn: Mapped[str | None] = mapped_column(Text, nullable=True)
     hinhAnh: Mapped[str | None] = mapped_column(Text, nullable=True)
     buoiPhuHop: Mapped[str | None] = mapped_column(String(50), nullable=True)
     thoiTietPhuHop: Mapped[str | None] = mapped_column(String(50), nullable=True)

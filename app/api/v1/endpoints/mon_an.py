@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
 
-from app.api.deps import DbSession, OptionalUser
+from app.api.deps import ContentLanguage, DbSession, OptionalUser
 from app.schemas.common import Page
 from app.schemas.danh_gia import TrangDanhGiaOut
 from app.schemas.mon_an import MonAnChiTietOut, MonAnTimKiemOut
@@ -15,6 +15,7 @@ router = APIRouter(prefix="/mon-an", tags=["Món ăn"])
 @router.get("", response_model=Page[MonAnTimKiemOut])
 def search_mon_an(
     db: DbSession,
+    ngon_ngu: ContentLanguage,
     q: Annotated[str | None, Query(description="Tên món, gõ có hoặc không dấu")] = None,
     idDanhMucMonAn: uuid.UUID | None = None,
     nguyenLieu: Annotated[
@@ -34,12 +35,13 @@ def search_mon_an(
         sap_xep=sapXep,
         page=page,
         size=size,
+        ngon_ngu=ngon_ngu,
     )
 
 
 @router.get("/{id_mon_an}", response_model=MonAnChiTietOut)
-def get_mon_an(id_mon_an: uuid.UUID, db: DbSession, user: OptionalUser):
-    return mon_an_service.get_chi_tiet(db, id_mon_an, user)
+def get_mon_an(id_mon_an: uuid.UUID, db: DbSession, user: OptionalUser, ngon_ngu: ContentLanguage):
+    return mon_an_service.get_chi_tiet(db, id_mon_an, user, ngon_ngu=ngon_ngu)
 
 
 @router.get("/{id_mon_an}/danh-gia", response_model=TrangDanhGiaOut)

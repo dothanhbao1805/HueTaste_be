@@ -12,10 +12,12 @@ from app.schemas.yeu_thich import ThemYeuThich, YeuThichOut
 from app.services import dia_diem_service, mon_an_service
 
 
-def list_cua_toi(db: Session, user: NguoiDung, loai: LoaiGoiY | None) -> YeuThichOut:
+def list_cua_toi(
+    db: Session, user: NguoiDung, loai: LoaiGoiY | None, *, ngon_ngu: str = "vi"
+) -> YeuThichOut:
     out = YeuThichOut()
     if loai in (None, LoaiGoiY.MON_AN):
-        out.monAn = [MonAnOut.model_validate(m) for m in yeu_thich_repo.list_mon(db, user.idNguoiDung)]
+        out.monAn = [MonAnOut.theo_ngon_ngu(m, ngon_ngu) for m in yeu_thich_repo.list_mon(db, user.idNguoiDung)]
     if loai in (None, LoaiGoiY.DIA_DIEM):
         out.diaDiem = [dia_diem_service.dia_diem_out(dd) for dd in yeu_thich_repo.list_quan(db, user.idNguoiDung)]
     return out

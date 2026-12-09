@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, Header, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -50,6 +50,31 @@ def require_admin(user: Annotated[NguoiDung, Depends(get_current_user)]) -> Nguo
     return user
 
 
+def get_content_language(
+    response: Response,
+    accept_language: Annotated[str | None, Header()] = None,
+) -> str:
+    response.headers.append("Vary", "Accept-Language")
+    best_language, best_quality = "vi", 0.0
+    for preference in (accept_language or "").split(","):
+        tag, *parameters = preference.strip().lower().split(";")
+        language = tag.strip().split("-", 1)[0]
+        if language not in {"vi", "en", "*"}:
+            continue
+        quality = 1.0
+        for parameter in parameters:
+            key, _, value = parameter.strip().partition("=")
+            if key.strip() == "q":
+                try:
+                    quality = float(value)
+                except ValueError:
+                    quality = 0.0
+        if best_quality < quality <= 1.0:
+            best_language, best_quality = ("vi" if language == "*" else language), quality
+    return best_language
+
+
+ContentLanguage = Annotated[str, Depends(get_content_language)]
 CurrentUser = Annotated[NguoiDung, Depends(get_current_user)]
 CurrentAdmin = Annotated[NguoiDung, Depends(require_admin)]
 OptionalUser = Annotated[NguoiDung | None, Depends(get_optional_user)]

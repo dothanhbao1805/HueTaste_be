@@ -1,10 +1,15 @@
+from __future__ import annotations
+
 import json
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+if TYPE_CHECKING:
+    from app.models.mon_an import MonAn
 
 
 def _csv_sang_list(v: Any) -> list[str]:
@@ -76,6 +81,17 @@ class MonAnOut(BaseModel):
     giaThamKhaoTu: int | None = None
     giaThamKhaoDen: int | None = None
     nguonThamKhao: str | None = None
+    tenHienThi: str | None = None
+    moTaHienThi: str | None = None
+
+    @classmethod
+    def theo_ngon_ngu(cls, mon: MonAn, ngon_ngu: str) -> Self:
+        out = cls.model_validate(mon)
+        ten_en = mon.tenHienThiEn if ngon_ngu == "en" else None
+        mo_ta_en = mon.moTaEn if ngon_ngu == "en" else None
+        out.tenHienThi = ten_en or out.tenMon
+        out.moTaHienThi = mo_ta_en or out.moTa
+        return out
 
     _csv = field_validator("buoiPhuHop", "thoiTietPhuHop", mode="before")(_csv_sang_list)
     _gia = field_validator("giaThamKhaoTu", "giaThamKhaoDen", mode="before")(_so_nguyen)

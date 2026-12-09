@@ -1,8 +1,10 @@
 import uuid
 from collections import defaultdict
+from collections.abc import Collection
 
-from sqlalchemy import delete, exists, func, select
+from sqlalchemy import delete, exists, func, or_, select
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.chuan_hoa import chuan_hoa_ten
 from app.core.constants import TrangThaiNoiDung
@@ -74,6 +76,37 @@ def list_active(db: Session) -> list[MonAn]:
     return list(db.scalars(select(MonAn).where(MonAn.trangThai == _ACTIVE).order_by(MonAn.tenMon)).all())
 
 
+def _dieu_kien_cho_dich(ids_mon: Collection[uuid.UUID] | None) -> list[ColumnElement[bool]]:
+    dieu_kien = [
+        MonAn.trangThai == _ACTIVE,
+        or_(
+            MonAn.tenHienThiEn.is_(None),
+            MonAn.moTa.is_not(None) & (MonAn.moTa != "") & MonAn.moTaEn.is_(None),
+        ),
+    ]
+    if ids_mon is not None:
+        dieu_kien.append(MonAn.idMonAn.in_(ids_mon))
+    return dieu_kien
+
+
+def list_cho_dich(
+    db: Session, *, sau_id: uuid.UUID | None, size: int, ids_mon: Collection[uuid.UUID] | None = None
+) -> list[tuple[uuid.UUID, str, str | None]]:
+    stmt = select(MonAn.idMonAn, MonAn.tenMon, MonAn.moTa).where(*_dieu_kien_cho_dich(ids_mon))
+    if sau_id is not None:
+        stmt = stmt.where(MonAn.idMonAn > sau_id)
+    return [(row.idMonAn, row.tenMon, row.moTa) for row in db.execute(stmt.order_by(MonAn.idMonAn).limit(size))]
+
+
+def dem_mon_cho_dich(db: Session, ids_mon: Collection[uuid.UUID] | None = None) -> int:
+    stmt = select(func.count()).select_from(MonAn).where(*_dieu_kien_cho_dich(ids_mon))
+    return db.scalar(stmt) or 0
+
+
+def get_de_luu_ban_dich(db: Session, id_mon: uuid.UUID) -> MonAn | None:
+    return db.scalar(select(MonAn).where(MonAn.idMonAn == id_mon).with_for_update())
+
+
 def list_chua_an(db: Session) -> list[MonAn]:
     """Món active + unverified (bỏ món admin ẩn): danh sách ứng viên cho scan ảnh."""
     return list(
@@ -127,8 +160,12 @@ def search(
     ).correlate(MonAn)
     stmt = select(MonAn, so_quan.label("so_quan"), tieu_bieu.label("tieu_bieu")).where(MonAn.trangThai == _ACTIVE)
     if q:
-        # so trên tenChuanHoa nên gõ không dấu vẫn tìm được
-        stmt = stmt.where(MonAn.tenChuanHoa.like(f"%{chuan_hoa_ten(q)}%"))
+        stmt = stmt.where(
+            or_(
+                MonAn.tenChuanHoa.contains(chuan_hoa_ten(q), autoescape=True),
+                func.lower(MonAn.tenHienThiEn).contains(q.strip().lower(), autoescape=True),
+            )
+        )
     if id_danh_muc:
         stmt = stmt.where(MonAn.idDanhMucMonAn == id_danh_muc)
     # mỗi nguyên liệu một điều kiện: món phải có đủ tất cả

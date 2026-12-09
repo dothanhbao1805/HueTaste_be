@@ -99,8 +99,10 @@ def get_active(db: Session, id_dia_diem: uuid.UUID) -> DiaDiem:
     return dd
 
 
-def get_chi_tiet(db: Session, id_dia_diem: uuid.UUID, user: NguoiDung | None = None) -> DiaDiemChiTietOut:
-    return _chi_tiet(db, get_active(db, id_dia_diem), user)
+def get_chi_tiet(
+    db: Session, id_dia_diem: uuid.UUID, user: NguoiDung | None = None, *, ngon_ngu: str = "vi"
+) -> DiaDiemChiTietOut:
+    return _chi_tiet(db, get_active(db, id_dia_diem), user, ngon_ngu)
 
 
 def get_chi_tiet_admin(db: Session, id_dia_diem: uuid.UUID) -> dict:
@@ -111,7 +113,7 @@ def get_chi_tiet_admin(db: Session, id_dia_diem: uuid.UUID) -> dict:
     return {**_chi_tiet(db, dd, None).model_dump(), "trangThai": dd.trangThai}
 
 
-def _chi_tiet(db: Session, dd: DiaDiem, user: NguoiDung | None) -> DiaDiemChiTietOut:
+def _chi_tiet(db: Session, dd: DiaDiem, user: NguoiDung | None, ngon_ngu: str = "vi") -> DiaDiemChiTietOut:
     id_dia_diem = dd.idDiaDiem
     return DiaDiemChiTietOut(
         **dia_diem_out(dd).model_dump(),
@@ -119,7 +121,7 @@ def _chi_tiet(db: Session, dd: DiaDiem, user: NguoiDung | None) -> DiaDiemChiTie
         anh=[AnhOut.model_validate(a) for a in anh_repo.list_dia_diem(db, id_dia_diem)],
         monAn=[
             MonTaiQuanOut(
-                monAn=MonAnOut.model_validate(mon),
+                monAn=MonAnOut.theo_ngon_ngu(mon, ngon_ngu),
                 giaBan=int(link.giaBan) if link.giaBan is not None else None,
                 laMonDacTrung=link.laMonDacTrung,
             )
