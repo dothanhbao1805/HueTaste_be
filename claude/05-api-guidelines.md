@@ -8,7 +8,7 @@
 - Tham số lọc/tìm kiếm đặt tên camelCase như field (`vaiTro`, `trangThai`, `q`).
 - Mã HTTP: 201 khi tạo, 400 lỗi nghiệp vụ, 401 chưa/ sai token, 403 không đủ quyền/bị khóa, 404 không thấy, 409 trùng.
 - CORS cho origin trong `CORS_ORIGINS` (.env) – thêm origin của web admin React ở đó.
-- Chi tiết món `GET /mon-an/{idMonAn}` và `monAn` của kết quả scan dùng chung `dinhDuong`. Khi có nguồn, đối tượng gồm `khoiLuongG: 100`, `nangLuongKcal`, `damG`, `carbohydrateG`, `chatBeoG` và `nguon`. Chỉ số nguồn thiếu và `dinhDuong` của món chưa có nguồn đều là `null`.
+- Chi tiết món `GET /mon-an/{idMonAn}` và `monAn` của kết quả scan dùng chung `dinhDuong`, gồm `khoiLuongG: 100`, bốn chỉ số nullable và `nguon`. `loaiNguon=cong_bo` có nhãn **Số liệu công bố** kèm URL hoặc mã nguồn. `loaiNguon=uoc_tinh_ai` có nhãn **Ước tính AI** kèm tên model Gemini. Món chưa có kết quả trả `dinhDuong: null`.
 - Lượt `POST /admin/thu-thap` tra dinh dưỡng cho món vừa thu thập đã `active` trong thời gian còn lại sau khi cào món và quán. `GET /admin/thu-thap/trang-thai` báo `giaiDoan=dinh_duong` và thống kê ở `lanCuoi.ketQua.dinhDuong`, gồm `chuaTra` nếu còn món chưa tra xong.
 
 ## Endpoint hiện có

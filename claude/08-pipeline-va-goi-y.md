@@ -4,6 +4,7 @@
 `app/services/thu_thap_service.py`. Điểm vào chung là `chay(loai, so_mon)`, được gọi từ:
 - **Worker** `python -m scripts.worker [--chay-ngay]`: APScheduler, tiến trình riêng, không chạy chung uvicorn. Lịch đặt trong `.env`: `LICH_MON_AN` (mặc định 03:00 ngày 1 hằng tháng), `LICH_DIA_DIEM` (03:00 thứ Hai).
   - Cào món, cào địa điểm và bổ sung dinh dưỡng theo lịch có tối đa **10 phút cho từng lượt**. Worker dừng tiến trình khi chạm hạn và giữ kết quả đã commit. Món đang tra dinh dưỡng dở vẫn đủ điều kiện cho lượt sau.
+  - `python -m scripts.worker --chi-dich` chỉ dịch món, chạy ngay rồi lặp mỗi 15 phút. `python -m scripts.worker --chi-dinh-duong` chỉ tra dinh dưỡng, chạy ngay rồi theo `LICH_DINH_DUONG`. Nếu lịch dinh dưỡng để trống, chế độ riêng chạy một lô rồi thoát.
 - **CLI** `python -m scripts.thu_thap_du_lieu --mon-an --so-mon 20` hoặc `--dia-diem`.
 - **Admin** `POST /api/v1/admin/thu-thap` `{loai, soMon?}` trả 202. Chọn **Tất cả** tối đa 5 món, **Món ăn** tối đa 10 món. Đang có lượt chạy trả 409 `THU_THAP_DANG_CHAY`. Xem tiến độ ở `GET /admin/thu-thap/trang-thai`.
   - `THU_THAP_TOI_DA_PHUT` mặc định 5 và được giới hạn trong khoảng 1–5 phút. Hạn tính từ lúc nhận lượt, dùng chung cho cào món, tìm quán và tra dinh dưỡng. Backend giám sát tiến trình riêng để ngắt lời gọi còn treo lúc hết giờ. `ketQua.hetGio=true` và dữ liệu đã commit được giữ lại. Worker và CLI dùng lịch/giới hạn riêng.
@@ -60,10 +61,10 @@ Thiếu `GEMINI_API_KEY` hoặc `SERPER_API_KEY` thì pipeline dừng và trả 
 
 ## Bổ sung dinh dưỡng
 
-- `dinh_duong_service.chay` là tác vụ độc lập của `scripts.worker` cho món `active`. `LICH_DINH_DUONG` mặc định 04:00 giờ Việt Nam và `DINH_DUONG_SO_MON` mặc định 20. Có thể chạy một lô bằng `python -m scripts.bo_sung_dinh_duong --so-mon 20`.
+- `dinh_duong_service.chay` ước tính dinh dưỡng cho món `active` có nguyên liệu. Dùng `GEMINI_API_KEY`. `LICH_DINH_DUONG` mặc định 04:00 giờ Việt Nam và `DINH_DUONG_SO_MON` mặc định 20. Có thể chạy một lô bằng `python -m scripts.bo_sung_dinh_duong --so-mon 20`.
 - Lượt admin ưu tiên cào món và quán, rồi tra dinh dưỡng cho món mới `active` trong thời gian còn lại. Món đang tra dở khi hết giờ giữ nguyên thời điểm tra, để worker 04:00 tiếp tục bổ sung.
-- Serper Search trả URL ứng viên. `nguon_dinh_duong_service` đọc HTML qua HTTPS và chấp nhận JSON-LD `Recipe` có tên khớp, có hướng dẫn chế biến, ghi rõ khối lượng của `NutritionInformation.servingSize` và đơn vị từng chỉ số. Bộ đọc HTML còn nhận bảng có tên món khớp, tiêu đề ghi rõ cơ sở theo khối lượng thành phẩm và từng ô có đơn vị. Khi tìm chung chưa có kết quả phù hợp, Serper tìm thêm trong danh mục có bảng thành phần món ăn. Ví dụ, một khẩu phần `250 g` có `320 kcal` cho `128 kcal` trên 100 g. Giá trị được lưu cùng URL trang nguồn và phụ thuộc vào công thức ở trang đó.
-- Món đã có số liệu và nguồn được bỏ qua. Worker tra lại món chưa tìm được nguồn sau ít nhất bảy ngày. Để tra lại ngay một nhóm món còn thiếu, dùng `python -m scripts.bo_sung_dinh_duong --id-mon <uuid-1> --id-mon <uuid-2>`. Lỗi Serper dừng lô và giữ nguyên dữ liệu đã lưu. API chi tiết món và scan chỉ đọc kết quả trong DB.
+- Dùng nguyên liệu đã lưu từ pipeline, gửi tối đa 5 món mỗi yêu cầu Gemini. Gemini ước tính số gram mỗi thành phần trong 100 g thành phẩm và giá trị trên 100 g của riêng thành phần đó. Backend kiểm tra đơn vị, tổng trọng lượng và tính theo tỷ trọng. Ghi model Gemini đã trả kết quả cùng tỷ trọng; API chi tiết và scan trả nhãn **Ước tính AI**. Serper tiếp tục phục vụ quán và ảnh.
+- Worker bỏ qua số liệu đã có nguồn công bố và ước tính còn khớp danh sách nguyên liệu. Món chưa ước tính được với cùng danh sách được thử lại sau bảy ngày. Có thể chỉ định món bằng `python -m scripts.bo_sung_dinh_duong --id-mon <uuid>`. Lỗi Gemini hoặc hết giờ giữ dữ liệu đã lưu và để món chưa xử lý cho lượt sau.
 
 ## Gợi ý `POST /api/v1/goi-y`
 `app/services/goi_y_service.py`: **content-based + luật ngữ cảnh, chấm điểm có trọng số**. Không dùng ML và không gọi LLM khi người dùng bấm gợi ý.

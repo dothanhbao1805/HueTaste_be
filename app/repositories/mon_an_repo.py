@@ -2,6 +2,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Collection
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import delete, exists, func, or_, select
 from sqlalchemy.orm import Session
@@ -77,7 +78,7 @@ def list_active(db: Session) -> list[MonAn]:
     return list(db.scalars(select(MonAn).where(MonAn.trangThai == _ACTIVE).order_by(MonAn.tenMon)).all())
 
 
-def _chua_co_dinh_duong() -> ColumnElement[bool]:
+def _chua_co_nguon_dinh_duong() -> ColumnElement[bool]:
     return or_(
         MonAn.nguonDinhDuong.is_(None),
         MonAn.nguonDinhDuong == "",
@@ -87,20 +88,22 @@ def _chua_co_dinh_duong() -> ColumnElement[bool]:
 
 
 def list_cho_tra_dinh_duong(
-    db: Session, truoc: datetime, size: int, *, ids_mon: Collection[uuid.UUID] | None = None
-) -> list[tuple[uuid.UUID, str]]:
-    stmt = select(MonAn.idMonAn, MonAn.tenMon).where(MonAn.trangThai == _ACTIVE, _chua_co_dinh_duong())
-    if ids_mon is None:
-        stmt = stmt.where(or_(MonAn.lanTraDinhDuong.is_(None), MonAn.lanTraDinhDuong <= truoc))
-    else:
+    db: Session, *, ids_mon: Collection[uuid.UUID] | None = None
+) -> list[tuple[uuid.UUID, str, dict[str, Any] | None, datetime | None]]:
+    stmt = select(MonAn.idMonAn, MonAn.tenMon, MonAn.chiTietUocTinhDinhDuong, MonAn.lanTraDinhDuong).where(
+        MonAn.trangThai == _ACTIVE,
+        _chua_co_nguon_dinh_duong(),
+        exists().where(MonAnNguyenLieu.idMonAn == MonAn.idMonAn),
+    )
+    if ids_mon is not None:
         stmt = stmt.where(MonAn.idMonAn.in_(ids_mon))
-    stmt = stmt.order_by(MonAn.lanTraDinhDuong, MonAn.idMonAn).limit(size)
-    return [(row.idMonAn, row.tenMon) for row in db.execute(stmt)]
+    stmt = stmt.order_by(MonAn.lanTraDinhDuong, MonAn.idMonAn)
+    return [(r.idMonAn, r.tenMon, r.chiTietUocTinhDinhDuong, r.lanTraDinhDuong) for r in db.execute(stmt)]
 
 
 def get_de_luu_dinh_duong(db: Session, id_mon: uuid.UUID) -> MonAn | None:
     stmt = select(MonAn).where(
-        MonAn.idMonAn == id_mon, MonAn.trangThai == _ACTIVE, _chua_co_dinh_duong()
+        MonAn.idMonAn == id_mon, MonAn.trangThai == _ACTIVE, _chua_co_nguon_dinh_duong()
     ).with_for_update()
     return db.scalar(stmt)
 
@@ -221,13 +224,22 @@ def search(
 
 
 def nguyen_lieu_of(db: Session, id_mon: uuid.UUID) -> list[tuple[NguyenLieu, bool]]:
+    return nguyen_lieu_theo_mon(db, [id_mon]).get(id_mon, [])
+
+
+def nguyen_lieu_theo_mon(db: Session, ids_mon: list[uuid.UUID]) -> dict[uuid.UUID, list[tuple[NguyenLieu, bool]]]:
+    if not ids_mon:
+        return {}
     stmt = (
-        select(NguyenLieu, MonAnNguyenLieu.laThanhPhanChinh)
+        select(MonAnNguyenLieu.idMonAn, NguyenLieu, MonAnNguyenLieu.laThanhPhanChinh)
         .join(MonAnNguyenLieu, MonAnNguyenLieu.idNguyenLieu == NguyenLieu.idNguyenLieu)
-        .where(MonAnNguyenLieu.idMonAn == id_mon)
-        .order_by(MonAnNguyenLieu.laThanhPhanChinh.desc(), NguyenLieu.tenNguyenLieu)
+        .where(MonAnNguyenLieu.idMonAn.in_(ids_mon))
+        .order_by(MonAnNguyenLieu.laThanhPhanChinh.desc(), NguyenLieu.tenNguyenLieu, NguyenLieu.idNguyenLieu)
     )
-    return [(r[0], r[1]) for r in db.execute(stmt).all()]
+    theo_mon: dict[uuid.UUID, list[tuple[NguyenLieu, bool]]] = defaultdict(list)
+    for id_mon, nguyen_lieu, chinh in db.execute(stmt):
+        theo_mon[id_mon].append((nguyen_lieu, chinh))
+    return theo_mon
 
 
 def so_thich_of(db: Session, ids_mon: list[uuid.UUID]) -> dict[uuid.UUID, list[tuple[SoThich, float]]]:

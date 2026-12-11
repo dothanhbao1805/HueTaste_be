@@ -22,7 +22,7 @@ def main() -> int:
     except ExternalServiceError as e:
         parser.exit(1, f"{e.message}\n")
     print(thong_ke)
-    return int(bool(thong_ke["loiSerper"]))
+    return int(bool(thong_ke["loiGemini"]))
 
 
 if __name__ == "__main__":

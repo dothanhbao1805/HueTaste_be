@@ -1,4 +1,4 @@
-"""Tìm quán, ảnh và trang web qua Serper (serper.dev).
+"""Tìm quán và ảnh qua Serper (serper.dev).
 
 Serper không công bố schema chi tiết nên parse mềm dẻo: id lấy placeId -> cid -> fid,
 giờ mở cửa nhận cả dict lẫn list.
@@ -13,7 +13,6 @@ from app.core.han_thu_thap import timeout_ngoai
 
 _MAPS_URL = "https://google.serper.dev/maps"
 _IMAGES_URL = "https://google.serper.dev/images"
-_SEARCH_URL = "https://google.serper.dev/search"
 _ZOOM = 14  # ~ vài km quanh tâm, đủ cho nội thành Huế
 
 
@@ -21,30 +20,6 @@ def _key() -> str:
     if not settings.SERPER_API_KEY:
         raise ExternalServiceError("Chưa cấu hình SERPER_API_KEY", "SERPER_NOT_CONFIGURED")
     return settings.SERPER_API_KEY
-
-
-def tim_web(tu_khoa: str, so_ket_qua: int = 5) -> list[str]:
-    """Chỉ trả URL organic. Đoạn trích tìm kiếm không phải dữ liệu nguồn."""
-    try:
-        r = httpx.post(
-            _SEARCH_URL,
-            json={"q": tu_khoa, "gl": "vn", "hl": "vi", "num": so_ket_qua},
-            headers={"X-API-KEY": _key()},
-            timeout=timeout_ngoai(settings.HTTP_TIMEOUT_GIAY),
-        )
-        r.raise_for_status()
-        data = r.json()
-    except (httpx.HTTPError, ValueError) as e:
-        raise ExternalServiceError("Serper không trả được kết quả tìm kiếm web", "SERPER_SEARCH_ERROR") from e
-    if not isinstance(data, dict) or not isinstance(data.get("organic", []), list) or (
-        "organic" not in data and "searchParameters" not in data
-    ):
-        raise ExternalServiceError("Phản hồi tìm kiếm Serper không hợp lệ", "SERPER_SEARCH_ERROR")
-    links = [
-        item["link"] for item in data.get("organic", [])
-        if isinstance(item, dict) and isinstance(item.get("link"), str)
-    ]
-    return list(dict.fromkeys(links))[:so_ket_qua]
 
 
 def tim_quan(tu_khoa: str, vi_do: float, kinh_do: float, so_ket_qua: int = 10) -> list[dict[str, Any]]:

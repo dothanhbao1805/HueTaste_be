@@ -39,6 +39,14 @@ def generate_json(prompt: str, schema: dict[str, Any], *, temperature: float = 0
 
     Model chính quá tải (429/5xx) sau `so_lan_thu` lần -> chuyển sang model trong GEMINI_MODEL_DU_PHONG.
     """
+    du_lieu, _ = generate_json_co_model(prompt, schema, temperature=temperature, so_lan_thu=so_lan_thu)
+    return du_lieu
+
+
+def generate_json_co_model(
+    prompt: str, schema: dict[str, Any], *, temperature: float = 0.2, so_lan_thu: int = 3,
+) -> tuple[Any, str]:
+    """Như generate_json, kèm tên model đã thực sự trả dữ liệu."""
     if not settings.GEMINI_API_KEY:
         raise ExternalServiceError("Chưa cấu hình GEMINI_API_KEY", "GEMINI_NOT_CONFIGURED")
 
@@ -69,7 +77,7 @@ def generate_json(prompt: str, schema: dict[str, Any], *, temperature: float = 0
                 r, loi_cuoi = None, f"lỗi mạng: {e}"
             if r is not None and r.status_code == 200:
                 try:
-                    return _doc_json(r.json())
+                    return _doc_json(r.json()), model
                 except (KeyError, IndexError, ValueError) as e:
                     # JSON hỏng/bị cắt ở maxOutputTokens (model lặp vô hạn): model khác có thể trả đúng
                     loi_cuoi = f"dữ liệu không hợp lệ: {e}"

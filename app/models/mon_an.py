@@ -1,8 +1,9 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 
-from sqlalchemy import TIMESTAMP, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import JSON, TIMESTAMP, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -46,6 +47,7 @@ class MonAn(Base):
     carbohydrateG: Mapped[Decimal | None] = mapped_column(Numeric(8, 3), nullable=True)
     chatBeoG: Mapped[Decimal | None] = mapped_column(Numeric(8, 3), nullable=True)
     nguonDinhDuong: Mapped[str | None] = mapped_column(Text, nullable=True)
+    chiTietUocTinhDinhDuong: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     lanTraDinhDuong: Mapped[datetime | None] = mapped_column(TIMESTAMP, nullable=True)
     ngayTao: Mapped[datetime] = mapped_column(TIMESTAMP, nullable=False, server_default=func.now())
     ngayCapNhat: Mapped[datetime] = mapped_column(

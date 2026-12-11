@@ -6,7 +6,8 @@ import time
 
 from app.core.constants import LoaiThuThap
 from app.core.han_thu_thap import han_tac_vu
-from app.services import dinh_duong_service, thu_thap_service
+from app.db.session import SessionLocal
+from app.services import dich_mon_an_service, dinh_duong_service, thu_thap_service
 
 logger = logging.getLogger(__name__)
 _TOI_DA_GIAY = 10 * 60
@@ -56,3 +57,12 @@ def thu_thap(loai: LoaiThuThap) -> None:
 
 def bo_sung_dinh_duong() -> None:
     _gioi_han_luot(None)
+
+
+def dich_mon_an() -> None:
+    # Worker tổng hợp và worker chỉ dịch có thể chạy ở hai tiến trình khác nhau.
+    with SessionLocal() as db, thu_thap_service.khoa_thu_thap(db, "huetaste_dich_mon_an") as co_khoa:
+        if not co_khoa:
+            logger.info("Đang có worker khác dịch món ăn, bỏ qua lượt này")
+            return
+        logger.info("Dịch món ăn: %s", dich_mon_an_service.chay())

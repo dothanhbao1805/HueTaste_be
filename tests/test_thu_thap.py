@@ -1,7 +1,6 @@
 """Pipeline thu thập với Gemini/Wikipedia/Serper giả (monkeypatch), chạy trên SQLite."""
 import json
 import time
-from decimal import Decimal
 from datetime import datetime
 
 import pytest
@@ -14,7 +13,7 @@ from app.core.exceptions import ExternalServiceError
 from app.models import CheDoAn, DiaDiem, MonAn, MonAnDiaDiem, MonAnSoThich, NguyenLieu, SoThich
 from app.repositories import anh_repo, mon_an_repo
 from app.services import (
-    admin_thu_thap_service, dich_mon_an_service, dinh_duong_service, kiem_tra_anh_service, llm_service,
+    admin_thu_thap_service, dich_mon_an_service, gemini_service, kiem_tra_anh_service, llm_service,
     serper_service, thu_thap_service, wikipedia_service,
 )
 from tests.conftest import auth_header
@@ -291,10 +290,10 @@ def test_admin_xem_ket_qua_va_chi_tiet_lan_chay(client, admin_user, user_token, 
     assert client.get(f"{url}/ket-qua", headers=h).json() == kq
 
 
-@pytest.mark.parametrize(("loai", "loi_serper"), [
+@pytest.mark.parametrize(("loai", "loi_gemini"), [
     ("mon_an", False), ("tat_ca", False), ("dia_diem", False), ("mon_an", True),
 ])
-def test_admin_tra_dinh_duong_cac_mon_moi_sau_luu(client, admin_user, db_session, gia_lap, monkeypatch, loai, loi_serper):
+def test_admin_tra_dinh_duong_cac_mon_moi_sau_luu(client, admin_user, db_session, gia_lap, monkeypatch, loai, loi_gemini):
     url = "/api/v1/admin/thu-thap"
     token = client.post(
         "/api/v1/auth/admin/login", json={"email": "admin@test.com", "matKhau": "adminpass123"}
@@ -306,6 +305,7 @@ def test_admin_tra_dinh_duong_cac_mon_moi_sau_luu(client, admin_user, db_session
         loai, so_mon, session_factory=sessions, tra_dinh_duong_mon_moi=True, han_chot_tuyet_doi=han,
     ))
     monkeypatch.setattr(settings, "SERPER_API_KEY", "key-gia")
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "key-gia")
     gia_lap["danh_sach"] = [{"tenMon": "Bún bò Huế", "danhMuc": "Bún - Bánh canh - Mì"}]
     thu_thap_service.thu_thap_mon_an(db_session, 5)
     gia_lap["danh_sach"] = [
@@ -315,13 +315,24 @@ def test_admin_tra_dinh_duong_cac_mon_moi_sau_luu(client, admin_user, db_session
     gia_lap["places"] = {"Bánh khoái Huế": [_place("p1", "Bánh khoái Lạc Thiện")]}
     su_kien = []
 
-    def tra_cuu_gia(ten):
+    def uoc_tinh_gia(prompt, schema, **kw):
+        ds = json.loads(prompt.split("\n", 1)[1])
+        ket_qua = []
         with sessions() as db:
-            assert db.scalar(select(MonAn.trangThai).where(MonAn.tenMon == ten)) == "active"
-        su_kien.append(ten)
-        if loi_serper:
-            raise ExternalServiceError("Serper lỗi", "SERPER_SEARCH_ERROR")
-        return "https://example.org/cong-thuc", {"nangLuongKcal": Decimal(130)}
+            for mon in ds:
+                ten = mon["tenMon"]
+                assert db.scalar(select(MonAn.trangThai).where(MonAn.tenMon == ten)) == "active"
+                su_kien.append(ten)
+                ket_qua.append({
+                    "idMonAn": mon["idMonAn"], "donViKhoiLuong": "g", "donViNangLuong": "kcal",
+                    "thanhPhan": [
+                        {"stt": nl["stt"], "khoiLuongG": 100 if i == 0 else 0, "nangLuongKcal": 130}
+                        for i, nl in enumerate(mon["nguyenLieu"])
+                    ],
+                })
+        if loi_gemini:
+            raise ExternalServiceError("Gemini lỗi", "GEMINI_ERROR")
+        return ket_qua, "model-gia"
 
     def dich_gia(*args, **kwargs):
         pytest.fail("Lượt admin giao bản dịch cho worker định kỳ")
@@ -333,7 +344,7 @@ def test_admin_tra_dinh_duong_cac_mon_moi_sau_luu(client, admin_user, db_session
             su_kien.append("xác minh Bánh khoái")
         return tim_quan(*args, **kwargs)
 
-    monkeypatch.setattr(dinh_duong_service, "tra_cuu", tra_cuu_gia)
+    monkeypatch.setattr(gemini_service, "generate_json_co_model", uoc_tinh_gia)
     monkeypatch.setattr(dich_mon_an_service, "chay", dich_gia)
     monkeypatch.setattr(serper_service, "tim_quan", tim_quan_gia)
     r = client.post(url, json={"loai": loai, "soMon": 5}, headers=headers)
@@ -347,17 +358,18 @@ def test_admin_tra_dinh_duong_cac_mon_moi_sau_luu(client, admin_user, db_session
     if loai == "tat_ca":
         assert su_kien.pop(0) == "xác minh Bánh khoái"
     assert set(su_kien) == mong_doi and len(su_kien) == len(mong_doi)
-    assert ket_qua["dinhDuong"]["daLuu"] == (0 if loi_serper else 2 if loai == "tat_ca" else 1)
-    assert ket_qua["dinhDuong"]["loiSerper"] == int(loi_serper)
+    assert ket_qua["dinhDuong"]["daLuu"] == (0 if loi_gemini else 2 if loai == "tat_ca" else 1)
+    assert ket_qua["dinhDuong"]["loiGemini"] == int(loi_gemini)
     db_session.expire_all()
     cac_mon = {mon.tenMon: mon for mon in db_session.scalars(select(MonAn))}
-    assert all(mon.nguonDinhDuong is None for mon in cac_mon.values() if mon.tenMon not in mong_doi)
+    assert all(mon.chiTietUocTinhDinhDuong is None for mon in cac_mon.values() if mon.tenMon not in mong_doi)
     for ten in ("Bánh bèo", "Bánh khoái") if loai == "tat_ca" else ("Bánh bèo",):
         ct = client.get(f"/api/v1/mon-an/{cac_mon[ten].idMonAn}").json()
-        if loi_serper:
+        if loi_gemini:
             assert ct["dinhDuong"] is None and cac_mon[ten].lanTraDinhDuong is None
         else:
             assert ct["dinhDuong"]["nangLuongKcal"] == 130
+            assert ct["dinhDuong"]["nhan"] == "Ước tính AI"
 
 
 def _tien_trinh_cham(loai, so_mon, han, gui):

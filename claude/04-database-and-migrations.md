@@ -29,6 +29,8 @@ Migration `0013` xóa bảng `VectorNoiDung` từng được tạo ở `0010`. D
 
 Migration `0012` thêm các cột nullable của `MonAn` gồm `nangLuongKcal`, `damG`, `carbohydrateG`, `chatBeoG` (số liệu trên 100 g món đã chế biến), `nguonDinhDuong` (URL hoặc mã bản ghi có thể tra lại) và `lanTraDinhDuong` (thời điểm để giãn lần tra tiếp theo).
 
+Migration `0014` thêm `MonAn.chiTietUocTinhDinhDuong` (JSON nullable). Worker lưu tên model Gemini đã trả dữ liệu, tỷ trọng và giá trị thành phần, mã nguyên liệu của kết quả đã lưu và lần thử gần nhất. Downgrade bỏ các giá trị ước tính và giữ số liệu có nguồn công bố.
+
 Migration `0006`, `0007`: hai cờ boolean trên `LichSuScan`, đừng lẫn nhau. `daXoa` = người dùng xóa lượt scan khỏi lịch sử của chính họ (dòng vẫn giữ để đếm giới hạn scan/ngày). `daBoQua` = admin ẩn lượt scan khỏi danh sách "món scan không lưu" (`GET /admin/scan/mon-khong-luu`), không ảnh hưởng lịch sử người dùng. Không thêm bảng: cờ gắn theo từng lượt scan nên người dùng scan lại món đó sau này thì tên hiện lại trong danh sách admin.
 
 Chú ý:

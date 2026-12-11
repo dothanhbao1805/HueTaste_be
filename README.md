@@ -72,8 +72,8 @@ Interactive API docs: <http://localhost:8000/docs>
 | Setting in `.env` | Used for |
 |---|---|
 | `GROQ_API_KEY`, `GEMINI_API_KEY` | Data pipeline |
-| `GEMINI_API_KEY` | Dish recognition and chatbot |
-| `SERPER_API_KEY` | Restaurant, image and nutrition source search |
+| `GEMINI_API_KEY` | Dish recognition, chatbot and nutrition estimates |
+| `SERPER_API_KEY` | Restaurant and image search |
 | `GOOGLE_CLIENT_ID` | Google sign-in |
 | `SMTP_*` | Sending email (without `SMTP_HOST`, emails are printed to the console) |
 
@@ -91,13 +91,22 @@ These commands call external APIs and use their quota.
 `python -m scripts.worker` runs the same pipeline on the schedule set in `.env`.
 Each scheduled dish collection, restaurant collection and nutrition run has a 10-minute limit. Committed results are kept when the run reaches its deadline.
 
-The worker also checks active dishes for nutrition data. With `SERPER_API_KEY` set, the default schedule is 04:00 Vietnam time (`LICH_DINH_DUONG`) and the default batch size is 20 (`DINH_DUONG_SO_MON`). Set `LICH_DINH_DUONG=` to disable scheduling. After applying migration `0012`, run a batch on demand with:
+To start a dedicated worker that runs its job immediately and then follows its regular schedule:
+
+```powershell
+.venv\Scripts\python -m scripts.worker --chi-dich
+.venv\Scripts\python -m scripts.worker --chi-dinh-duong
+```
+
+The translation worker repeats every 15 minutes. The nutrition worker follows `LICH_DINH_DUONG`. Both use `GEMINI_API_KEY`. An empty nutrition schedule runs one batch and exits in dedicated mode.
+
+The worker estimates nutrition per 100 g for active dishes using their stored ingredients and labels those values as AI estimates. The default schedule is 04:00 Vietnam time (`LICH_DINH_DUONG`), with at most 20 dishes per run (`DINH_DUONG_SO_MON`) and five per Gemini request. Set `LICH_DINH_DUONG=` to disable scheduling. After applying migration `0014`, run a batch on demand with:
 
 ```powershell
 .venv\Scripts\python -m scripts.bo_sung_dinh_duong --so-mon 20
 ```
 
-Each batch skips dishes that already have sourced data. Dishes without a qualifying source are eligible again after seven days. A Serper search error stops the current batch, so the failed dish can be retried on the next run.
+Each batch skips dishes that have sourced data or an existing estimate for the same ingredients. An unsuccessful estimate is eligible again after seven days for the same ingredients. A Gemini provider error stops the current batch and leaves the unprocessed dishes eligible for the next run.
 
 ## Project structure
 

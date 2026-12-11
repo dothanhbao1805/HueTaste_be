@@ -51,11 +51,15 @@ def _scan(client, token):
     return client.post(URL, files={"file": ("a.jpg", JPG, "image/jpeg")}, headers=auth_header(token))
 
 
-def test_scan_mon_da_co_tra_chi_tiet(client, db_session, user_token, moi_truong):
+@pytest.mark.parametrize("uoc_tinh", [False, True])
+def test_scan_mon_da_co_tra_chi_tiet(client, db_session, user_token, moi_truong, uoc_tinh):
     tao_du_lieu(db_session)
     mon = db_session.scalar(select(MonAn).where(MonAn.tenMon == "Bún bò Huế"))
     mon.nangLuongKcal = 128
-    mon.nguonDinhDuong = "https://example.org/bun-bo-hue"
+    if uoc_tinh:
+        mon.chiTietUocTinhDinhDuong = {"ketQua": {"model": "model-gia"}}
+    else:
+        mon.nguonDinhDuong = "https://example.org/bun-bo-hue"
     db_session.commit()
     moi_truong["kq"] = _kq("Bún bò Huế")
     r = _scan(client, user_token)
@@ -66,6 +70,7 @@ def test_scan_mon_da_co_tra_chi_tiet(client, db_session, user_token, moi_truong)
     chi_tiet = client.get(f"/api/v1/mon-an/{mon.idMonAn}").json()
     assert chi_tiet["dinhDuong"]["nangLuongKcal"] == 128
     assert chi_tiet["dinhDuong"]["khoiLuongG"] == 100
+    assert chi_tiet["dinhDuong"]["nhan"] == ("Ước tính AI" if uoc_tinh else "Số liệu công bố")
     assert body["monAn"]["dinhDuong"] == chi_tiet["dinhDuong"]
     assert client.get(f"{URL}/{body['idLichSuScan']}", headers=auth_header(user_token)).json()["monAn"]["dinhDuong"] == chi_tiet["dinhDuong"]
     assert body["duongDanAnh"].startswith("http://testserver/uploads/scan/")

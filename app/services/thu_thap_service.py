@@ -744,7 +744,7 @@ def _tra_dinh_duong_an_toan(
         if not ids_active:
             return
         if _het_gio(han_chot):
-            ket_qua["dinhDuong"] = {"daLuu": 0, "chuaCoNguon": 0, "chuaTra": len(ids_active)}
+            ket_qua["dinhDuong"] = {"daLuu": 0, "khongUocTinh": 0, "chuaTra": len(ids_active)}
             ket_qua["hetGio"] = True
             return
         so = dinh_duong_service.chay(

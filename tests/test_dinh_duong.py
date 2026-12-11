@@ -1,4 +1,4 @@
-import json
+import json as json_lib
 import sys
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -9,38 +9,46 @@ from sqlalchemy.orm import sessionmaker
 
 from app.core.config import settings
 from app.core.constants import LoaiThuThap
+from app.core.han_thu_thap import HetGioThuThap
 from app.models import DanhMucMonAn, MonAn
-from app.services import dich_mon_an_service, dinh_duong_service, nguon_dinh_duong_service, serper_service, worker_service
+from app.repositories import mon_an_repo, nguyen_lieu_repo
+from app.services import dinh_duong_service, gemini_service, worker_service
 from scripts import worker
 
-_MON = "Bún bò Huế"
-_URL = "https://example.org/cong-thuc/bun-bo-hue"
-_URL_BANG = "https://dulieuphapluat.vn/cong-cu/gia-tri-dinh-duong-mon-an/bun-bo-hue.html"
+_URL = "https://example.org/cooked-dish"
 
 
-def _html(*, ten=_MON, co_so="100 g", huong_dan="Nấu nước dùng và cho bún, bò vào tô.", **chi_so):
-    recipe = {
-        "@type": "Recipe", "name": ten, "recipeInstructions": huong_dan,
-        "nutrition": {"@type": "NutritionInformation", "servingSize": co_so, **chi_so},
-    }
-    ld = json.dumps({"@context": "https://schema.org", "@graph": [recipe]}, ensure_ascii=False)
-    return f'<html><script type="application/ld+json">{ld}</script></html>'
+def _item(dish):
+    thanh_phan = [
+        {"stt": i, "khoiLuongG": gram, "nangLuongKcal": kcal, "damG": dam, "carbohydrateG": carb, "chatBeoG": beo}
+        for i, (gram, kcal, dam, carb, beo) in enumerate([(60, 200, 20, 10, 5), (40, 50, 5, None, 1)], 1)
+    ]
+    return {"idMonAn": dish["idMonAn"], "donViKhoiLuong": "g", "donViNangLuong": "kcal", "thanhPhan": thanh_phan}
 
 
-def _bang_html(*, ten=_MON, co_so="250 g", mo_ta="Mỗi 250 g thành phẩm", muc_con=""):
-    return f"""
-    <h1>{ten} bao nhiêu calo? Giá trị dinh dưỡng chi tiết</h1>
-    <p>{mo_ta} có các chỉ số dưới đây.</p>
-    <h2>Bảng thành phần dinh dưỡng trong {co_so}</h2>
-    {muc_con}
-    <table>
-      <thead><tr><th>Thành phần</th><th>Hàm lượng</th><th>Đơn vị</th></tr></thead>
-      <tbody>
-        <tr><td>Năng lượng (Energy)</td><td><b>320</b></td><td>kcal</td></tr>
-        <tr><td>Chất đạm (Protein)</td><td>17,5</td><td>g</td></tr>
-        <tr><td>Chất béo bão hòa</td><td>3</td><td>g</td></tr>
-      </tbody>
-    </table>"""
+@pytest.fixture
+def gemini_gia(monkeypatch):
+    state = {"goi": [], "status": 200, "ket_qua": lambda ds: [_item(dish) for dish in ds]}
+    monkeypatch.setattr(settings, "SERPER_API_KEY", "")
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "key-gia")
+    monkeypatch.setattr(settings, "GEMINI_MODEL", "model-gia")
+    monkeypatch.setattr(settings, "GEMINI_MODEL_DU_PHONG", "")
+    monkeypatch.setattr(gemini_service, "_qua_tai_den", {})
+
+    def post(url, *, json, headers, timeout):
+        assert url == "https://generativelanguage.googleapis.com/v1beta/models/model-gia:generateContent"
+        assert headers["x-goog-api-key"] == "key-gia"
+        prompt = json["contents"][0]["parts"][0]["text"]
+        ds = json_lib.loads(prompt.split("\n", 1)[1])
+        state["goi"].append(ds)
+        if state["status"] != 200:
+            return httpx.Response(state["status"], json={"error": "Lỗi mô phỏng"})
+        return httpx.Response(200, json={
+            "candidates": [{"content": {"parts": [{"text": json_lib.dumps(state["ket_qua"](ds))}]}}],
+        })
+
+    monkeypatch.setattr(httpx, "post", post)
+    return state
 
 
 @pytest.fixture
@@ -51,183 +59,138 @@ def danh_muc(db_session):
     return dm.idDanhMucMonAn
 
 
-@pytest.fixture
-def nha_cung_cap(monkeypatch):
-    state = {"ma": 200, "trang": None, "bang": None, "goi_search": [], "goi_trang": []}
-    monkeypatch.setattr(settings, "SERPER_API_KEY", "key-gia")
-
-    def post(url, *, json, headers, timeout):
-        assert url == "https://google.serper.dev/search"
-        assert headers["X-API-KEY"] == "key-gia"
-        assert json["gl"] == "vn" and json["hl"] == "vi"
-        state["goi_search"].append(json["q"])
-        link = _URL_BANG if json["q"].startswith("site:") and state["bang"] else _URL
-        return httpx.Response(state["ma"], request=httpx.Request("POST", url), json={
-            "organic": [{"link": link, "snippet": "100 g bún bò Huế có 999 kcal và 20 g đạm"}]
-        })
-
-    def tai_trang(link):
-        state["goi_trang"].append(link)
-        html = state["bang"] if link == _URL_BANG else state["trang"]
-        return (link, html) if html is not None else None
-
-    monkeypatch.setattr(serper_service.httpx, "post", post)
-    monkeypatch.setattr(nguon_dinh_duong_service, "tai_trang", tai_trang)
-    return state
+def _gan_nguyen_lieu(db, mon, ten_phu):
+    chinh = nguyen_lieu_repo.get_or_create(db, "Thịt bò")
+    phu = nguyen_lieu_repo.get_or_create(db, ten_phu)
+    mon_an_repo.replace_nguyen_lieu(db, mon.idMonAn, [(chinh.idNguyenLieu, True), (phu.idNguyenLieu, False)])
+    db.commit()
 
 
-def _them_mon(db, id_dm, ten=_MON, **fields):
-    mon = MonAn(idDanhMucMonAn=id_dm, tenMon=ten, tenChuanHoa=ten.casefold(), trangThai="active", **fields)
+def _them_mon(db, id_dm, ten="Bún bò Huế", *, co_nguyen_lieu=True, trang_thai="active", **fields):
+    mon = MonAn(idDanhMucMonAn=id_dm, tenMon=ten, tenChuanHoa=ten.casefold(), trangThai=trang_thai, **fields)
     db.add(mon)
     db.commit()
+    if co_nguyen_lieu:
+        _gan_nguyen_lieu(db, mon, "Bún tươi")
     return mon
 
 
-def _chay(db):
-    return dinh_duong_service.chay(sessionmaker(bind=db.get_bind()), so_mon=10)
+def _chay(db, **kwargs):
+    return dinh_duong_service.chay(sessionmaker(bind=db.get_bind()), **kwargs)
 
 
-def test_nguon_co_khoi_luong_va_giu_du_lieu_khi_chay_lai(client, db_session, danh_muc, nha_cung_cap):
-    mon = _them_mon(db_session, danh_muc)
-    nha_cung_cap["trang"] = _html(co_so="1 tô (250 g)", calories="320 kcal", proteinContent="17.5 g", fatContent="0 g")
-    assert _chay(db_session)["daLuu"] == 1
-    assert nha_cung_cap["goi_trang"] == [_URL]
-    assert f'"{_MON}"' in nha_cung_cap["goi_search"][0]
-    nha_cung_cap["ma"] = 503
-    assert _chay(db_session)["loiSerper"] == 0
-    assert len(nha_cung_cap["goi_search"]) == 1
-
-    mon_khac = _them_mon(db_session, danh_muc, "Bánh bèo")
-    assert _chay(db_session)["loiSerper"] == 1  # lỗi tìm món khác không xoá bản ghi đã lưu
-    assert len(nha_cung_cap["goi_search"]) == 2
-    db_session.refresh(mon)
-    db_session.refresh(mon_khac)
-    assert mon.nangLuongKcal == Decimal("128")
-    assert mon_khac.lanTraDinhDuong is None  # Serper lỗi, lô sau có thể thử lại ngay
-    r = client.get(f"/api/v1/mon-an/{mon.idMonAn}")
-    assert r.status_code == 200
-    assert r.json()["dinhDuong"] == {
-        "khoiLuongG": 100, "nangLuongKcal": 128, "damG": 7,
-        "carbohydrateG": None, "chatBeoG": 0, "nguon": _URL,
-    }
-    assert len(nha_cung_cap["goi_search"]) == 2
-
-
-@pytest.mark.parametrize("trang", [
-    _html(ten="Bún bò Nam Bộ", calories="125 kcal"),
-    _html(co_so="1 tô", calories="125 kcal"),
-    _html(co_so=None, calories="125 kcal"),
-    _html(co_so="100 g", calories="125", proteinContent=7),
-    _html(co_so="1 tô (100 g thịt sống)", calories="125 kcal"),
-    _html(huong_dan=None, calories="125 kcal"),
-    "<html><p>Đây là trang danh sách, không có dữ liệu gắn với công thức.</p></html>",
-    None,
-])
-def test_tu_choi_nguon_thieu_bang_chung(client, db_session, danh_muc, nha_cung_cap, trang):
-    mon = _them_mon(db_session, danh_muc)
-    nha_cung_cap["trang"] = trang
-    r = client.get(f"/api/v1/mon-an/{mon.idMonAn}")
-    assert r.json()["dinhDuong"] is None and not nha_cung_cap["goi_search"]
-    assert _chay(db_session)["chuaCoNguon"] == 1
-    db_session.refresh(mon)
-    assert mon.nguonDinhDuong is None and mon.lanTraDinhDuong is not None
-    assert _chay(db_session)["chuaCoNguon"] == 0
-    assert len(nha_cung_cap["goi_search"]) == 2
+def test_tinh_co_trong_so_tra_nhan_va_khong_goi_lai(client, db_session, danh_muc, gemini_gia):
+    mon = _them_mon(db_session, danh_muc, lanTraDinhDuong=datetime.now(timezone.utc).replace(tzinfo=None))
     assert client.get(f"/api/v1/mon-an/{mon.idMonAn}").json()["dinhDuong"] is None
-
-
-def test_them_dinh_duong_tu_bang_html(client, db_session, danh_muc, nha_cung_cap):
-    mon = _them_mon(db_session, danh_muc)
-    nha_cung_cap["bang"] = _bang_html()
-    assert _chay(db_session)["daLuu"] == 1
-    assert nha_cung_cap["goi_trang"] == [_URL, _URL_BANG]
-    assert nha_cung_cap["goi_search"][1].startswith("site:")
+    assert not gemini_gia["goi"]
+    assert _chay(db_session)["daLuu"] == 1  # dấu vết cũ từ Serper không trì hoãn lần Gemini đầu tiên
+    assert gemini_gia["goi"][0][0]["nguyenLieu"] == [
+        {"stt": 1, "ten": "Thịt bò", "laThanhPhanChinh": True},
+        {"stt": 2, "ten": "Bún tươi", "laThanhPhanChinh": False},
+    ]
     db_session.refresh(mon)
+    assert mon.nguonDinhDuong is None
+    assert mon.chiTietUocTinhDinhDuong["ketQua"]["model"] == "model-gia"
+    assert [phan["khoiLuongG"] for phan in mon.chiTietUocTinhDinhDuong["ketQua"]["thanhPhan"]] == [60, 40]
     r = client.get(f"/api/v1/mon-an/{mon.idMonAn}")
     assert r.status_code == 200
     assert r.json()["dinhDuong"] == {
-        "khoiLuongG": 100, "nangLuongKcal": 128, "damG": 7,
-        "carbohydrateG": None, "chatBeoG": None, "nguon": _URL_BANG,
+        "khoiLuongG": 100, "nangLuongKcal": 140, "damG": 14, "carbohydrateG": None, "chatBeoG": 3.4,
+        "nguon": "Gemini (model-gia)", "loaiNguon": "uoc_tinh_ai", "nhan": "Ước tính AI",
     }
+    assert _chay(db_session, ids_mon=[mon.idMonAn])["daLuu"] == 0
+    assert len(gemini_gia["goi"]) == 1
 
 
-@pytest.mark.parametrize("table", [
-    _bang_html(ten="Bún bò Nam Bộ"),
-    _bang_html(co_so="1 tô"),
-    _bang_html(mo_ta="Mỗi 250 g nguyên liệu sống"),
-    _bang_html(mo_ta="Mỗi 100 g thành phẩm"),
-    _bang_html(muc_con="<h3>Thành phần dinh dưỡng của thịt bò</h3>"),
-    _bang_html().replace("<td>kcal</td>", "<td></td>").replace("<td>g</td>", "<td></td>"),
-])
-def test_tu_choi_bang_html_thieu_bang_chung(table):
-    assert nguon_dinh_duong_service.trich_xuat(table, _MON) == {}
+def test_gom_lo_va_bo_qua_mon_co_nguon_hoac_thieu_nguyen_lieu(client, db_session, danh_muc, gemini_gia):
+    mon_co_nguon = _them_mon(db_session, danh_muc, "Cơm hến", nangLuongKcal=291, nguonDinhDuong=_URL)
+    _them_mon(db_session, danh_muc, "Món chưa xác minh", trang_thai="unverified")
+    _them_mon(db_session, danh_muc, "Món chưa có nguyên liệu", co_nguyen_lieu=False)
+    for i in range(6):
+        _them_mon(db_session, danh_muc, f"Món thử {i}")
+    assert _chay(db_session)["daLuu"] == 6
+    assert [len(lo) for lo in gemini_gia["goi"]] == [5, 1]
+    assert {m["tenMon"] for lo in gemini_gia["goi"] for m in lo} == {f"Món thử {i}" for i in range(6)}
+    dd = client.get(f"/api/v1/mon-an/{mon_co_nguon.idMonAn}").json()["dinhDuong"]
+    assert dd["nguon"] == _URL and dd["nangLuongKcal"] == 291 and dd["loaiNguon"] == "cong_bo"
 
 
-def test_thu_lai_sau_thoi_gian_cho(db_session, danh_muc, nha_cung_cap):
-    lan_cuoi = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=8)
-    mon = _them_mon(db_session, danh_muc, lanTraDinhDuong=lan_cuoi)
-    nha_cung_cap["trang"] = _html(co_so="trên 100 gam", carbohydrateContent="20,5 g")
+@pytest.mark.parametrize("loi", ["don_vi", "khoi_luong", "stt_trung", "so_am", "thieu_tat_ca"])
+def test_du_lieu_sai_giu_null_va_gian_lan_thu(client, db_session, danh_muc, gemini_gia, loi):
+    mon = _them_mon(db_session, danh_muc)
+
+    def ket_qua(ds):
+        item = _item(ds[0])
+        a, b = item["thanhPhan"]
+        if loi == "don_vi":
+            item["donViNangLuong"] = "kJ"
+        elif loi == "khoi_luong":
+            b["khoiLuongG"] = 20
+        elif loi == "stt_trung":
+            b["stt"] = a["stt"]
+        elif loi == "so_am":
+            a["damG"] = -2
+        else:
+            for cot in ("nangLuongKcal", "damG", "carbohydrateG", "chatBeoG"):
+                a[cot] = b[cot] = None
+        return [item]
+
+    gemini_gia["ket_qua"] = ket_qua
+    assert _chay(db_session)["khongUocTinh"] == 1
+    db_session.refresh(mon)
+    assert mon.lanTraDinhDuong is not None
+    assert client.get(f"/api/v1/mon-an/{mon.idMonAn}").json()["dinhDuong"] is None
+    assert _chay(db_session)["khongUocTinh"] == 0
+    assert len(gemini_gia["goi"]) == 1
+
+
+def test_thay_nguyen_lieu_thu_lai_va_giu_ket_qua_neu_gemini_loi(db_session, danh_muc, gemini_gia):
+    mon = _them_mon(db_session, danh_muc)
     assert _chay(db_session)["daLuu"] == 1
     db_session.refresh(mon)
-    assert mon.carbohydrateG == Decimal("20.5")
-    assert mon.nangLuongKcal is None
-
-
-def test_tra_lai_theo_id_chi_chon_mon_duoc_chi_dinh(db_session, danh_muc, nha_cung_cap):
-    hom_nay = datetime.now(timezone.utc).replace(tzinfo=None)
-    mon = _them_mon(db_session, danh_muc, lanTraDinhDuong=hom_nay)
-    _them_mon(db_session, danh_muc, "Bánh nậm")
-    da_co = _them_mon(db_session, danh_muc, "Bún hến", nangLuongKcal=120, nguonDinhDuong=_URL)
-    nha_cung_cap["trang"] = _html(calories="150 kcal")
-    ket_qua = dinh_duong_service.chay(
-        sessionmaker(bind=db_session.get_bind()), so_mon=2, ids_mon=[mon.idMonAn, da_co.idMonAn]
-    )
-    assert ket_qua["daLuu"] == 1
-    assert len(nha_cung_cap["goi_search"]) == 1 and _MON in nha_cung_cap["goi_search"][0]
+    lan_tra = mon.lanTraDinhDuong
+    _gan_nguyen_lieu(db_session, mon, "Nước dùng bò")
+    gemini_gia["status"] = 503
+    assert _chay(db_session)["loiGemini"] == 1
     db_session.refresh(mon)
-    db_session.refresh(da_co)
-    assert mon.nangLuongKcal == 150 and da_co.nangLuongKcal == 120
+    assert mon.nangLuongKcal == Decimal(140) and mon.lanTraDinhDuong == lan_tra
+    assert len(gemini_gia["goi"]) == 2
+    gemini_gia["status"] = 200
+    assert _chay(db_session)["daLuu"] == 1
+    assert gemini_gia["goi"][2][0]["nguyenLieu"][-1]["ten"] == "Nước dùng bò"
 
 
-def test_het_gio_khi_tra_khong_bat_mon_cho_bay_ngay(db_session, danh_muc, nha_cung_cap, monkeypatch):
+def test_thu_lai_that_bai_theo_han_hoac_id_chi_dinh(db_session, danh_muc, gemini_gia):
     mon = _them_mon(db_session, danh_muc)
-    thoi_diem = iter([0, 2])
-    with monkeypatch.context() as patch:
-        patch.setattr(dinh_duong_service.time, "monotonic", lambda: next(thoi_diem))
-        patch.setattr(dinh_duong_service, "tra_cuu", lambda _: None)
-        kq = dinh_duong_service.chay(sessionmaker(bind=db_session.get_bind()), so_mon=1, han_chot=1)
+    gemini_gia["ket_qua"] = lambda ds: []
+    assert _chay(db_session)["khongUocTinh"] == 1
+    gemini_gia["ket_qua"] = lambda ds: [_item(dish) for dish in ds]
+    assert _chay(db_session)["daLuu"] == 0
+    assert _chay(db_session, ids_mon=[mon.idMonAn])["daLuu"] == 1
+    mon_khac = _them_mon(db_session, danh_muc, "Bún hến")
+    gemini_gia["ket_qua"] = lambda ds: []
+    assert _chay(db_session)["khongUocTinh"] == 1
+    db_session.refresh(mon_khac)
+    mon_khac.lanTraDinhDuong = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=8)
+    db_session.commit()
+    gemini_gia["ket_qua"] = lambda ds: [_item(dish) for dish in ds]
+    assert _chay(db_session)["daLuu"] == 1
+
+
+def test_het_gio_khi_uoc_tinh_khong_bat_mon_cho_bay_ngay(db_session, danh_muc, gemini_gia, monkeypatch):
+    mon = _them_mon(db_session, danh_muc)
+    goi = []
+
+    def kiem_tra(_):
+        goi.append(True)
+        if len(goi) > 1:
+            raise HetGioThuThap
+
+    monkeypatch.setattr(dinh_duong_service, "_kiem_tra_han", kiem_tra)
+    kq = _chay(db_session, han_chot=1)
     db_session.refresh(mon)
-    assert kq["hetGio"] == 1 and kq["chuaTra"] == 1 and kq["chuaCoNguon"] == 0
-    assert mon.lanTraDinhDuong is None
-
-
-def test_tai_trang_kiem_tra_url_sau_chuyen_huong(monkeypatch):
-    urls = []
-    client_that = httpx.Client
-
-    def phan_hoi(req):
-        urls.append(str(req.url))
-        assert req.headers["Host"] == "example.org"
-        assert req.extensions["sni_hostname"] == "example.org"
-        return httpx.Response(302, headers={"Location": "https://127.0.0.1/trang"})
-
-    monkeypatch.setattr(nguon_dinh_duong_service.socket, "getaddrinfo", lambda host, *args: [
-        (None, None, None, "", ("93.184.215.14" if host == "example.org" else "127.0.0.1", 443))
-    ])
-    monkeypatch.setattr(httpx, "Client", lambda **kw: client_that(transport=httpx.MockTransport(phan_hoi), **kw))
-    assert nguon_dinh_duong_service.tai_trang(_URL) is None
-    assert urls == ["https://93.184.215.14/cong-thuc/bun-bo-hue"]
-
-
-def test_tai_trang_doc_html_va_giu_url_nguon(monkeypatch):
-    client_that = httpx.Client
-    html = _html(calories="150 kcal")
-    transport = httpx.MockTransport(lambda req: httpx.Response(
-        200, stream=httpx.ByteStream(html.encode()), headers={"Content-Type": "text/html; charset=utf-8"}
-    ))
-    monkeypatch.setattr(httpx, "Client", lambda **kw: client_that(transport=transport, **kw))
-    monkeypatch.setattr(nguon_dinh_duong_service, "_ip_cong_khai", lambda host: "93.184.215.14")
-    assert nguon_dinh_duong_service.tai_trang(_URL) == (_URL, html)
+    assert kq["hetGio"] == 1 and kq["chuaTra"] == 1 and kq["khongUocTinh"] == 0
+    assert mon.lanTraDinhDuong is None and mon.chiTietUocTinhDinhDuong is None
 
 
 @pytest.mark.parametrize(("key", "lich", "co_lich"), [
@@ -246,7 +209,8 @@ def test_worker_len_lich_tra_dinh_duong(monkeypatch, key, lich, co_lich):
         def start(self):
             pass
 
-    monkeypatch.setattr(settings, "SERPER_API_KEY", key)
+    monkeypatch.setattr(settings, "SERPER_API_KEY", "")
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", key)
     monkeypatch.setattr(settings, "LICH_DINH_DUONG", lich)
     monkeypatch.setattr(worker, "BlockingScheduler", SchedulerGia)
     monkeypatch.setattr(sys, "argv", ["worker"])
@@ -254,9 +218,11 @@ def test_worker_len_lich_tra_dinh_duong(monkeypatch, key, lich, co_lich):
     for id_tac_vu, loai in (("thu_thap_mon_an", LoaiThuThap.MON_AN), ("thu_thap_dia_diem", LoaiThuThap.DIA_DIEM)):
         ham, _, options = jobs[id_tac_vu]
         assert ham == worker_service.thu_thap and options["args"] == [loai]
-    assert jobs["dich_mon_an"][0] == dich_mon_an_service.chay
+    assert jobs["dich_mon_an"][0] == worker_service.dich_mon_an
+    assert "next_run_time" not in jobs["dich_mon_an"][2]
     assert ("dinh_duong" in jobs) == co_lich
     if co_lich:
         ham, trigger, options = jobs["dinh_duong"]
         assert ham == worker_service.bo_sung_dinh_duong
         assert str(trigger.timezone) == worker.TZ and options["max_instances"] == 1
+        assert "next_run_time" not in options

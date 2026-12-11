@@ -175,6 +175,8 @@ class DinhDuongOut(BaseModel):
     carbohydrateG: float | None = None
     chatBeoG: float | None = None
     nguon: str
+    loaiNguon: Literal["cong_bo", "uoc_tinh_ai"] = "cong_bo"
+    nhan: str = "Số liệu công bố"
 
 
 class MonAnChiTietOut(MonAnOut):

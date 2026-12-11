@@ -111,13 +111,18 @@ def _chi_tiet(db: Session, mon: MonAn, user: NguoiDung | None, ngon_ngu: str = "
         anh.insert(0, AnhOut(url=mon.hinhAnh))  # ảnh bìa luôn đứng đầu gallery
     chi_so = (mon.nangLuongKcal, mon.damG, mon.carbohydrateG, mon.chatBeoG)
     dinh_duong = None
-    if mon.nguonDinhDuong and any(so is not None for so in chi_so):
+    nguon = mon.nguonDinhDuong
+    model = ((mon.chiTietUocTinhDinhDuong or {}).get("ketQua") or {}).get("model")
+    la_uoc_tinh = not nguon and bool(model)
+    if (nguon or la_uoc_tinh) and any(so is not None for so in chi_so):
         dinh_duong = DinhDuongOut(
             nangLuongKcal=mon.nangLuongKcal,
             damG=mon.damG,
             carbohydrateG=mon.carbohydrateG,
             chatBeoG=mon.chatBeoG,
-            nguon=mon.nguonDinhDuong,
+            nguon=f"Gemini ({model})" if la_uoc_tinh else nguon,
+            loaiNguon="uoc_tinh_ai" if la_uoc_tinh else "cong_bo",
+            nhan="Ước tính AI" if la_uoc_tinh else "Số liệu công bố",
         )
     return MonAnChiTietOut(
         **MonAnOut.theo_ngon_ngu(mon, ngon_ngu).model_dump(),

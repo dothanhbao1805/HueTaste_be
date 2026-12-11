@@ -49,7 +49,7 @@ class Settings(BaseSettings):
     CHAT_TIMEOUT_GIAY: float = 30.0
     SCAN_TOI_DA_MOI_NGAY: int = 30  # mỗi người dùng, chống đốt quota free và spam tạo món
     SCAN_CHO_LAM_GIAU_GIAY: int = 120  # quá thời gian này mà món vẫn unverified -> CHUA_XAC_MINH
-    SERPER_API_KEY: str = ""  # serper.dev - tìm quán, ảnh và trang nguồn dinh dưỡng
+    SERPER_API_KEY: str = ""  # serper.dev - tìm quán và ảnh
     GOOGLE_CLIENT_ID: str = ""  # Web Client ID (đăng nhập Google); nhiều ID cách nhau dấu phẩy
     WIKI_USER_AGENT: str = "HueTasteBot/0.1 (do-an-tot-nghiep; contact: admin@hue-food.local)"
     HTTP_TIMEOUT_GIAY: float = 30.0
