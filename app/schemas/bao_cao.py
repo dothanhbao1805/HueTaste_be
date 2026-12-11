@@ -64,3 +64,7 @@ class XuLyBaoCao(BaseModel):
     chiTiet: list[KetQuaMonIn] = Field(default=[], description="Phải có kết quả cho mọi món trong báo cáo")
     anQuan: bool = Field(default=False, description="Ẩn luôn địa điểm (DiaDiem.trangThai = hidden)")
     ketQuaXuLy: str | None = Field(default=None, max_length=2000, description="Ghi chú gửi người báo cáo")
+
+
+class SoBaoCaoChoXuLyOut(BaseModel):
+    soChoXuLy: int

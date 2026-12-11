@@ -8,7 +8,7 @@ from app.core.constants import KetQuaChiTietBaoCao, LoaiThongBao, TrangThaiBaoCa
 from app.core.exceptions import AppException, ConflictError, NotFoundError
 from app.models.bao_cao import BaoCao
 from app.models.nguoi_dung import NguoiDung
-from app.repositories import bao_cao_repo, dia_diem_repo, nguoi_dung_repo
+from app.repositories import bao_cao_repo, dia_diem_repo, nguoi_dung_repo, su_kien_admin_repo
 from app.schemas.bao_cao import (
     BaoCaoOut,
     ChiTietBaoCaoOut,
@@ -70,6 +70,7 @@ def gui(db: Session, user: NguoiDung, body: GuiBaoCao) -> BaoCaoOut:
         trangThai=TrangThaiBaoCao.CHO_XU_LY.value,
     )
     bao_cao_repo.add_chi_tiet(db, bc.idBaoCao, body.idMonAn)
+    su_kien_admin_repo.ghi(db, "bao_cao_moi", bc.idBaoCao)
     db.commit()
     db.refresh(bc)
     return _outs(db, [bc], la_admin=False)[0]
@@ -85,8 +86,8 @@ def list_admin(db: Session, trang_thai: str | None, page: int, size: int) -> Pag
     return Page[BaoCaoOut](items=_outs(db, items, la_admin=True), total=total, page=page, size=size)
 
 
-def _get(db: Session, id_bao_cao: uuid.UUID) -> BaoCao:
-    bc = bao_cao_repo.get_by_id(db, id_bao_cao)
+def _get(db: Session, id_bao_cao: uuid.UUID, *, khoa: bool = False) -> BaoCao:
+    bc = bao_cao_repo.get_by_id(db, id_bao_cao, khoa=khoa)
     if not bc:
         raise NotFoundError("Không tìm thấy báo cáo", "BAO_CAO_NOT_FOUND")
     return bc
@@ -97,7 +98,7 @@ def get_admin(db: Session, id_bao_cao: uuid.UUID) -> BaoCaoOut:
 
 
 def xu_ly(db: Session, id_bao_cao: uuid.UUID, body: XuLyBaoCao) -> BaoCaoOut:
-    bc = _get(db, id_bao_cao)
+    bc = _get(db, id_bao_cao, khoa=True)
     if bc.trangThai != TrangThaiBaoCao.CHO_XU_LY.value:
         raise ConflictError("Báo cáo đã được xử lý", "BAO_CAO_DA_XU_LY")
     chi_tiet = {ct.idChiTietBaoCao: ct for ct, _ in bao_cao_repo.chi_tiet_of(db, [bc.idBaoCao]).get(bc.idBaoCao, [])}
@@ -117,6 +118,7 @@ def xu_ly(db: Session, id_bao_cao: uuid.UUID, body: XuLyBaoCao) -> BaoCaoOut:
     bc.ketQuaXuLy = body.ketQuaXuLy
     bc.xuLyLuc = datetime.now()
     _bao_ket_qua(db, bc, so_vi_pham=sum(kq == KetQuaChiTietBaoCao.VI_PHAM for kq in ket_qua.values()), an_quan=body.anQuan)
+    su_kien_admin_repo.ghi(db, "bao_cao_da_xu_ly", bc.idBaoCao)
     db.commit()
     db.refresh(bc)
     return _outs(db, [bc], la_admin=True)[0]

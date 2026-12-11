@@ -54,6 +54,8 @@
 | POST | /bao-cao `{idDiaDiem, lyDo, moTa?, idMonAn: [..]}` → 201; món phải có ở quán (400 `MON_KHONG_THUOC_QUAN`); đang có báo cáo chờ cho quán → 409 `BAO_CAO_DANG_CHO` | user |
 | GET | /users/me/bao-cao (`page`, `size`) | user |
 | GET | /admin/bao-cao (`trangThai=CHO_XU_LY\|DA_XU_LY`, `page`, `size`), /admin/bao-cao/{idBaoCao} | admin |
+| GET | /admin/bao-cao/cho-xu-ly → `{soChoXuLy}` để hiển thị huy hiệu | admin |
+| GET | /admin/bao-cao/su-kien (`sau` nhận ID SSE cuối) → luồng SSE gồm `dong_bo`, `bao_cao_moi`, `bao_cao_da_xu_ly`. Hai sự kiện báo cáo chỉ chứa `{idBaoCao}`. Gửi access token qua Authorization | admin |
 | POST | /admin/bao-cao/{idBaoCao}/xu-ly `{chiTiet:[{idChiTietBaoCao, ketQua: VI_PHAM\|KHONG_VI_PHAM}], anQuan, ketQuaXuLy?}` (đủ mọi món; đã xử lý → 409) | admin |
 | GET | /admin/scan/mon-khong-luu (`?daBoQua=true` xem món đã bỏ qua) → `[{tenMon, soLanScan, soNguoiScan, lanCuoi}]` (món scan không đặc trưng Huế) | admin |
 | PUT | /admin/scan/mon-khong-luu/bo-qua `{tenMon, boQua}` → `Message`; ẩn/hiện lại món trong danh sách (đặt `LichSuScan.daBoQua`); tên không có trong danh sách → 404 `MON_SCAN_NOT_FOUND` | admin |

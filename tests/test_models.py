@@ -7,10 +7,10 @@ from app.db.base import Base
 from app.models import DanhMucMonAn, DiaDiem, MonAn, MonAnDiaDiem, NguoiDung, SoThich, SoThichNguoiDung
 
 
-def test_du_27_bang():
-    # 24 bảng đồ án + AnhMonAn, AnhDiaDiem (migration 0004) + ThongBao (migration 0009)
-    assert len(Base.metadata.tables) == 27
-    assert {"CuocTroChuyen", "TinNhan"} <= Base.metadata.tables.keys()
+def test_du_29_bang():
+    # 27 bảng hiện có và hai bảng sự kiện admin (migration 0015).
+    assert len(Base.metadata.tables) == 29
+    assert {"CuocTroChuyen", "TinNhan", "MocSuKienAdmin", "SuKienAdmin"} <= Base.metadata.tables.keys()
     assert "VectorNoiDung" not in Base.metadata.tables
 
 

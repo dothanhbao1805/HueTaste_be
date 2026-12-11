@@ -31,6 +31,8 @@ Migration `0012` thêm các cột nullable của `MonAn` gồm `nangLuongKcal`, 
 
 Migration `0014` thêm `MonAn.chiTietUocTinhDinhDuong` (JSON nullable). Worker lưu tên model Gemini đã trả dữ liệu, tỷ trọng và giá trị thành phần, mã nguyên liệu của kết quả đã lưu và lần thử gần nhất. Downgrade bỏ các giá trị ước tính và giữ số liệu có nguồn công bố.
 
+Migration `0015` thêm `MocSuKienAdmin` và `SuKienAdmin`. Sự kiện và thay đổi báo cáo được ghi trong cùng giao dịch. Bộ đếm được khóa để thứ tự sự kiện khớp thứ tự commit. Luồng SSE đọc sự kiện đã lưu và giữ 10.000 sự kiện gần nhất để đọc tiếp khi kết nối lại.
+
 Migration `0006`, `0007`: hai cờ boolean trên `LichSuScan`, đừng lẫn nhau. `daXoa` = người dùng xóa lượt scan khỏi lịch sử của chính họ (dòng vẫn giữ để đếm giới hạn scan/ngày). `daBoQua` = admin ẩn lượt scan khỏi danh sách "món scan không lưu" (`GET /admin/scan/mon-khong-luu`), không ảnh hưởng lịch sử người dùng. Không thêm bảng: cờ gắn theo từng lượt scan nên người dùng scan lại món đó sau này thì tên hiện lại trong danh sách admin.
 
 Chú ý:

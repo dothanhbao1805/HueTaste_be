@@ -24,8 +24,8 @@ def add_chi_tiet(db: Session, id_bao_cao: uuid.UUID, ids_mon: list[uuid.UUID]) -
     db.flush()
 
 
-def get_by_id(db: Session, id_bao_cao: uuid.UUID) -> BaoCao | None:
-    return db.get(BaoCao, id_bao_cao)
+def get_by_id(db: Session, id_bao_cao: uuid.UUID, *, khoa: bool = False) -> BaoCao | None:
+    return db.get(BaoCao, id_bao_cao, with_for_update=khoa, populate_existing=khoa)
 
 
 def co_bao_cao_dang_cho(db: Session, id_nguoi_dung: uuid.UUID, id_dia_diem: uuid.UUID) -> bool:

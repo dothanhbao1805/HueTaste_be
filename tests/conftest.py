@@ -11,6 +11,7 @@ from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
 from app.models.nguoi_dung import NguoiDung
+from app.models.su_kien_admin import MocSuKienAdmin
 from app.services import kiem_tra_anh_service
 
 
@@ -28,6 +29,8 @@ def db_session():
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with Session() as session:
+        session.add(MocSuKienAdmin(idMocSuKienAdmin=1, soThuTu=0))
+        session.commit()
         yield session
     engine.dispose()
 

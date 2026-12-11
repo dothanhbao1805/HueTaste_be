@@ -1,8 +1,14 @@
-from sqlalchemy import select
+import asyncio
+import uuid
 
+from fastapi.security import HTTPAuthorizationCredentials
+from sqlalchemy import select
+from sqlalchemy.orm import sessionmaker
+
+from app.core import security
 from app.models import DiaDiem, MonAnDiaDiem
-from app.repositories import bao_cao_repo
-from app.services import serper_service, thu_thap_service
+from app.repositories import bao_cao_repo, su_kien_admin_repo
+from app.services import serper_service, su_kien_admin_service, thu_thap_service
 from tests.conftest import auth_header
 from tests.du_lieu_mau import tao_du_lieu
 from tests.test_admin import _admin_token
@@ -114,3 +120,62 @@ def test_admin_bao_cao_quyen_va_404(client, user_token, admin_user):
     ha = auth_header(_admin_token(client))
     r = client.get(f"{URL_ADMIN}/00000000-0000-0000-0000-000000000000", headers=ha)
     assert r.status_code == 404 and r.json()["code"] == "BAO_CAO_NOT_FOUND"
+
+
+def test_su_kien_bao_cao_va_ket_noi_lai(client, db_session, user_token, admin_user, monkeypatch):
+    monkeypatch.setattr(su_kien_admin_service, "CHU_KY_DOC", 0)
+    d = tao_du_lieu(db_session)
+    user = auth_header(user_token)
+    admin_token = security.create_access_token(admin_user.idNguoiDung)
+    admin = auth_header(admin_token)
+    creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=admin_token)
+    tao_phien = sessionmaker(bind=db_session.get_bind())
+    dem = "/api/v1/admin/bao-cao/cho-xu-ly"
+    stream_url = "/api/v1/admin/bao-cao/su-kien"
+
+    assert client.get(stream_url).status_code == 401
+    assert client.get(stream_url, headers=user).status_code == 403
+    assert client.get(dem, headers=admin).json() == {"soChoXuLy": 0}
+
+    async def doc_su_kien():
+        luong = su_kien_admin_service.stream(tao_phien, creds, None)
+        try:
+            assert (await anext(luong)).startswith("id: 0\nevent: dong_bo\n")
+            r = _gui(client, user, d)
+            assert r.status_code == 201
+            bao_cao = r.json()
+            id_bao_cao = bao_cao["idBaoCao"]
+            assert (await anext(luong)) == (
+                f'id: 1\nevent: bao_cao_moi\ndata: {{"idBaoCao": "{id_bao_cao}"}}\n\n'
+            )
+        finally:
+            await luong.aclose()
+
+        assert client.get(dem, headers=admin).json() == {"soChoXuLy": 1}
+        # Sự kiện của giao dịch bị rollback không được phát hoặc chiếm số thứ tự.
+        su_kien_admin_repo.ghi(db_session, "bao_cao_moi", uuid.uuid4())
+        db_session.rollback()
+        response = client.post(
+            f"/api/v1/admin/bao-cao/{id_bao_cao}/xu-ly",
+            headers=admin,
+            json={
+                "chiTiet": [
+                    {"idChiTietBaoCao": ct["idChiTietBaoCao"], "ketQua": "KHONG_VI_PHAM"}
+                    for ct in bao_cao["chiTiet"]
+                ],
+                "anQuan": False,
+            },
+        )
+        assert response.status_code == 200
+        assert client.get(dem, headers=admin).json() == {"soChoXuLy": 0}
+
+        luong = su_kien_admin_service.stream(tao_phien, creds, 1)
+        try:
+            assert (await anext(luong)).startswith("id: 1\nevent: dong_bo\n")
+            assert (await anext(luong)) == (
+                f'id: 2\nevent: bao_cao_da_xu_ly\ndata: {{"idBaoCao": "{id_bao_cao}"}}\n\n'
+            )
+        finally:
+            await luong.aclose()
+
+    asyncio.run(doc_su_kien())
