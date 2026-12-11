@@ -84,7 +84,7 @@ def test_ai_tra_text_thang_luu_2_tin(client, user_token, db_session, gia_gemini)
     assert len(gia_gemini.cuoc_goi) == 1
     assert "HueTaste" in gia_gemini.cuoc_goi[0]["system"]
     assert {t["name"] for t in gia_gemini.cuoc_goi[0]["tools"]} == {
-        "goi_y_mon_an", "tim_dia_diem", "tim_mon_an", "tim_theo_y_nghia", "chi_tiet_mon_an", "chi_tiet_dia_diem",
+        "goi_y_mon_an", "tim_dia_diem", "tim_mon_an", "chi_tiet_mon_an", "chi_tiet_dia_diem",
     }
 
 
@@ -94,7 +94,7 @@ def test_goi_y_mon_an_luu_tin_goi_y(client, user_token, db_session, gia_gemini, 
         _text("Mình gợi ý bún bò Huế cho bạn nhé!"),
     ]
     id_cuoc = _tao_cuoc(client, user_token)
-    r = _gui(client, user_token, id_cuoc, "Trưa nay ăn gì cay cay, tầm 50k?", viDo=16.4637, kinhDo=107.5909)
+    r = _gui(client, user_token, id_cuoc, "Gợi ý món ấm bụng ngày mưa, cay cay, tầm 50k", viDo=16.4637, kinhDo=107.5909)
     assert r.status_code == 200
     body = r.json()
     assert body["traLoi"]["noiDung"] == "Mình gợi ý bún bò Huế cho bạn nhé!"
@@ -111,6 +111,7 @@ def test_goi_y_mon_an_luu_tin_goi_y(client, user_token, db_session, gia_gemini, 
     assert db_session.scalars(select(TinNhan)).all().__len__() == 2 + len(goi_y_tin)
 
     # tool nhận kết quả rút gọn, không gửi cả object
+    assert "món ấm bụng ngày mưa), dùng goi_y_mon_an" in gia_gemini.cuoc_goi[0]["system"]
     fr = gia_gemini.cuoc_goi[1]["contents"][-1]["parts"][0]["functionResponse"]
     assert fr["name"] == "goi_y_mon_an"
     assert fr["response"]["monAn"][0]["tenMon"] == "Bún bò Huế"
@@ -245,6 +246,27 @@ def test_lich_su_10_tin_va_giu_thought_signature(client, user_token, db_session,
     assert tool_turn["role"] == "user"
     assert tool_turn["parts"][0]["functionResponse"]["name"] == "tim_mon_an"
     assert tool_turn["parts"][0]["functionResponse"]["response"]["monAn"][0]["tenMon"] == "Bún bò Huế"
+
+
+def test_hai_luot_cung_giay_giu_thu_tu_lich_su(client, user_token, gia_gemini, monkeypatch):
+    class DongHoCoDinh(datetime):
+        @classmethod
+        def now(cls):
+            return cls(2026, 12, 11, 12, 0, 0)
+
+    monkeypatch.setattr(tro_chuyen_service, "datetime", DongHoCoDinh)
+    gia_gemini.kich_ban = [_text("Trả lời đầu"), _text("Trả lời tiếp")]
+    id_cuoc = _tao_cuoc(client, user_token)
+    assert _gui(client, user_token, id_cuoc, "Câu hỏi đầu").status_code == 200
+    assert _gui(client, user_token, id_cuoc, "Câu hỏi tiếp").status_code == 200
+
+    contents = gia_gemini.cuoc_goi[-1]["contents"]
+    assert [c["role"] for c in contents] == ["user", "model", "user"]
+    assert [c["parts"][0]["text"] for c in contents] == ["Câu hỏi đầu", "Trả lời đầu", "Câu hỏi tiếp"]
+    r = client.get(f"{URL}/{id_cuoc}/tin-nhan", headers=auth_header(user_token))
+    assert [t["noiDung"] for t in r.json()["items"]] == [
+        "Câu hỏi đầu", "Trả lời đầu", "Câu hỏi tiếp", "Trả lời tiếp",
+    ]
 
 
 def test_toi_da_3_vong_tool_roi_buoc_tra_text(client, user_token, gia_gemini, du_lieu):

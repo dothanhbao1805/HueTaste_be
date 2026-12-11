@@ -3,7 +3,6 @@ import uuid
 from fastapi import APIRouter, BackgroundTasks, Depends, status
 
 from app.api.deps import DbSession, require_admin
-from app.core.config import settings
 from app.core.exceptions import ConflictError
 from app.schemas.common import Message
 from app.schemas.thu_thap import (
@@ -13,24 +12,17 @@ from app.schemas.thu_thap import (
     TrangThaiThuThapOut,
     YeuCauThuThap,
 )
-from app.services import dia_diem_service, mon_an_service, thu_thap_service
+from app.services import admin_thu_thap_service, dia_diem_service, mon_an_service, thu_thap_service
 
 router = APIRouter(prefix="/admin/thu-thap", tags=["Admin - Thu thập dữ liệu"], dependencies=[Depends(require_admin)])
 
 
 @router.post("", response_model=Message, status_code=status.HTTP_202_ACCEPTED)
 def bat_dau_thu_thap(body: YeuCauThuThap, background_tasks: BackgroundTasks, db: DbSession):
-    # báo 409 thay vì để chay() bỏ qua im lặng khi khoá đang bị giữ
-    if thu_thap_service.dang_chay(db):
+    han_chot = admin_thu_thap_service.nhan_yeu_cau(db, body.loai, body.soMon)
+    if han_chot is None:
         raise ConflictError("Đang có tiến trình thu thập chạy, thử lại sau khi xong", "THU_THAP_DANG_CHAY")
-    # Chạy sau khi trả response; thu_thap_service.chay tự mở session riêng và giữ khoá GET_LOCK
-    background_tasks.add_task(
-        thu_thap_service.chay,
-        body.loai,
-        body.soMon,
-        toi_da_phut=settings.THU_THAP_TOI_DA_PHUT,
-        dich_sau_thu_thap=True,
-    )
+    background_tasks.add_task(admin_thu_thap_service.chay, body.loai, body.soMon, han_chot)
     return Message(message="Đã bắt đầu thu thập dữ liệu, xem tiến độ ở GET /admin/thu-thap/trang-thai")
 
 

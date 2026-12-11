@@ -6,6 +6,7 @@ Chống trùng: unique DB (tenChuanHoa, maWikipedia, maGooglePlace, tên danh m�
 import json
 import logging
 import time
+import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -34,6 +35,7 @@ from app.core.constants import (
 )
 from app.core.exceptions import ExternalServiceError
 from app.core.geo import haversine_km
+from app.core.han_thu_thap import HetGioThuThap, han_tac_vu
 from app.db.session import SessionLocal
 from app.models.mon_an import MonAn
 from app.models.dia_diem import DiaDiem
@@ -60,7 +62,6 @@ from app.services import (
     kiem_tra_anh_service,
     llm_service,
     serper_service,
-    vector_service,
     wikipedia_service,
 )
 
@@ -74,6 +75,7 @@ _lan_cuoi: dict[str, Any] | None = None
 # tính phần của chay() (lam_giau_mon chạy ở task khác, không ghi vào đây). Đối tượng này cũng nằm trong
 # _lan_cuoi["ghi"] nên admin xem được cả lúc đang chạy
 _ghi_lan_chay: ContextVar[dict[str, dict[Any, bool]] | None] = ContextVar("ghi_lan_chay", default=None)
+_bao_tien_do: ContextVar[Callable[[str, dict[str, int]], None] | None] = ContextVar("bao_tien_do", default=None)
 _LO_TRICH_XUAT = 5
 _NGUONG_TEN_KHOP = 0.8  # tiêu đề Wikipedia coi như đúng món
 _NGUONG_TEN_GAN = 0.5  # tiêu đề gần giống: cần thêm bằng chứng trong nội dung
@@ -460,6 +462,8 @@ def _xu_ly_ung_vien(
                     _ghi_nhan("monAn", mon.idMonAn, ket == "moi")
                     thong_ke["anhMon"] += _luu_anh_mon_an_toan(db, mon)
         db.commit()
+        if bao := _bao_tien_do.get():
+            bao("monAn", thong_ke)
         logger.info("Món ăn: đã xử lý %s/%s", min(i + _LO_TRICH_XUAT, len(ung_vien)), len(ung_vien))
     return thong_ke
 
@@ -677,6 +681,8 @@ def thu_thap_dia_diem(db: Session, so_quan_moi_mon: int, han_chot: float | None 
             logger.info("Món '%s' được xác minh nhờ quán mang tên món trên Google Maps", mon.tenMon)
         thong_ke["anhMon"] += _luu_anh_mon_an_toan(db, mon)
         db.commit()
+        if bao := _bao_tien_do.get():
+            bao("diaDiem", thong_ke)
     return thong_ke
 
 
@@ -715,14 +721,48 @@ def _tim_quan_cho_mon(
 # ---------------------------------------------------------------- điểm vào chung
 
 
-def _cap_nhat_vector_an_toan(db: Session) -> None:
-    """Nhúng món/quán vừa thu thập cho chatbot tìm theo nghĩa (vector_service tự log kết quả); lỗi embedding không
-    làm hỏng kết quả thu thập, lần chạy sau hoặc scripts.tao_vector sẽ nhúng bù."""
+def _tra_dinh_duong_an_toan(
+    db: Session,
+    session_factory: Callable[[], Session],
+    cac_mon: dict[uuid.UUID, bool],
+    ket_qua: dict[str, Any],
+    han_chot: float | None = None,
+) -> None:
+    # Service dinh dưỡng dùng chung khoá MySQL từ module thu thập.
+    from app.services import dinh_duong_service
+
+    ids_cho = [id_mon for id_mon, moi in cac_mon.items() if moi]
+    if not ids_cho:
+        return
     try:
-        vector_service.cap_nhat_chi_muc(db)
+        db.rollback()  # chỉ xét những món đã commit, kể cả khi thu thập bị dừng giữa chừng
+        ids_active = [
+            mon.idMonAn for mon in mon_an_repo.list_by_ids(db, ids_cho)
+            if mon.trangThai == TrangThaiNoiDung.ACTIVE.value
+        ]
+        db.rollback()  # kết thúc giao dịch đọc trước khi service dinh dưỡng mở session riêng
+        if not ids_active:
+            return
+        if _het_gio(han_chot):
+            ket_qua["dinhDuong"] = {"daLuu": 0, "chuaCoNguon": 0, "chuaTra": len(ids_active)}
+            ket_qua["hetGio"] = True
+            return
+        so = dinh_duong_service.chay(
+            session_factory, ids_mon=ids_active, so_mon=len(ids_active), han_chot=han_chot,
+            bao_tien_do=(lambda so: bao("dinhDuong", so)) if (bao := _bao_tien_do.get()) else None,
+        )
+        ket_qua["dinhDuong"] = so
+        if so.get("hetGio"):
+            ket_qua["hetGio"] = True
+    except HetGioThuThap:
+        ket_qua["hetGio"] = True
+    except ExternalServiceError as e:
+        logger.warning("Dinh dưỡng sau thu thập: %s", e.code)
+        ket_qua["loiDinhDuong"] = True
     except Exception:
         db.rollback()
-        logger.exception("Lỗi khi cập nhật chỉ mục vector")
+        logger.exception("Lỗi khi bổ sung dinh dưỡng sau thu thập")
+        ket_qua["loiDinhDuong"] = True
 
 
 def chay(
@@ -731,14 +771,20 @@ def chay(
     session_factory: Callable[[], Session] = SessionLocal,
     toi_da_phut: int | None = None,
     *,
+    tra_dinh_duong_mon_moi: bool = False,
     dich_sau_thu_thap: bool = False,
+    han_chot_tuyet_doi: float | None = None,
+    bao_trang_thai: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any] | None:
     """Dùng chung cho worker, CLI và endpoint admin. None nếu đang có lần chạy khác giữ khoá.
 
     toi_da_phut giới hạn bước thu thập và mỗi bước dịch có cùng thời lượng tính từ lúc bắt đầu dịch.
+    Admin và lịch tự động có hạn chót tuyệt đối. Lượt admin ưu tiên món/quán trước dinh dưỡng.
     Thu thập hết giờ thì ket_qua có hetGio=True. None/0 = không giới hạn."""
     global _lan_cuoi
-    han_chot = time.monotonic() + toi_da_phut * 60 if toi_da_phut else None
+    han_chot = han_chot_tuyet_doi
+    if han_chot is None and toi_da_phut:
+        han_chot = time.monotonic() + toi_da_phut * 60
     co_mon = loai in (LoaiThuThap.MON_AN, LoaiThuThap.TAT_CA)
     so_mon = (so_mon or settings.THU_THAP_SO_MON) if co_mon else None
     with session_factory() as db, khoa_thu_thap(db) as co_khoa:
@@ -752,6 +798,17 @@ def chay(
         }
         token_ghi = _ghi_lan_chay.set(ghi)
         ket_qua: dict[str, Any] = {}
+        _lan_cuoi["ketQua"] = ket_qua
+        ghi_da_luu: dict[str, dict[Any, bool]] = {"monAn": {}, "diaDiem": {}}
+
+        def gui_tien_do(buoc: str, so: dict[str, int]) -> None:
+            ket_qua[buoc] = dict(so)
+            ghi_da_luu.update({ten: dict(ids) for ten, ids in ghi.items()})
+            if bao_trang_thai:
+                bao_trang_thai(_lan_cuoi)
+
+        token_bao = _bao_tien_do.set(gui_tien_do if han_chot_tuyet_doi is not None else None)
+        token_han = han_tac_vu.set(han_chot_tuyet_doi)
         try:
             if co_mon:
                 ket_qua["monAn"] = thu_thap_mon_an(db, so_mon, han_chot)
@@ -762,15 +819,26 @@ def chay(
                     ket_qua["diaDiem"] = thu_thap_dia_diem(db, settings.THU_THAP_QUAN_MOI_MON, han_chot)
             if any(isinstance(v, dict) and v.get("hetGio") for v in ket_qua.values()):
                 ket_qua["hetGio"] = True
-            _cap_nhat_vector_an_toan(db)
+        except HetGioThuThap:
+            db.rollback()
+            ghi.update(ghi_da_luu)
+            ket_qua["hetGio"] = True
         except ExternalServiceError as e:
             db.rollback()
+            if han_chot_tuyet_doi is not None:
+                ghi.update(ghi_da_luu)
             logger.error("Dừng thu thập: %s", e.message)
             ket_qua["loi"] = e.message
         finally:
             _ghi_lan_chay.reset(token_ghi)
             try:
-                if dich_sau_thu_thap:
+                if co_mon and tra_dinh_duong_mon_moi:
+                    if han_chot_tuyet_doi is not None:
+                        _lan_cuoi["giaiDoan"] = "dinh_duong"
+                        if bao_trang_thai:
+                            bao_trang_thai(_lan_cuoi)
+                    _tra_dinh_duong_an_toan(db, session_factory, ghi["monAn"], ket_qua, han_chot_tuyet_doi)
+                if han_chot_tuyet_doi is None and dich_sau_thu_thap:
                     ket_qua["dichMonAn"] = {"daDich": 0, "chuaDich": 0}
                     if ghi["monAn"]:
                         _lan_cuoi = {**_lan_cuoi, "giaiDoan": "dich"}
@@ -786,6 +854,10 @@ def chay(
                 ket_qua.pop("dichMonAn", None)
                 ket_qua["loiDichMonAn"] = True
             finally:
+                if han_chot_tuyet_doi is not None and _het_gio(han_chot):
+                    ket_qua["hetGio"] = True
+                _bao_tien_do.reset(token_bao)
+                han_tac_vu.reset(token_han)
                 _lan_cuoi = {**_lan_cuoi, "giaiDoan": None, "ketThuc": datetime.now(), "ketQua": ket_qua}
         logger.info("Kết quả thu thập: %s", ket_qua)
         return ket_qua
@@ -793,9 +865,11 @@ def chay(
 
 def dang_chay(db: Session) -> bool:
     """Có lần thu thập đang giữ khoá không. MySQL thấy cả worker/CLI ở tiến trình khác."""
+    if _lan_cuoi is not None and _lan_cuoi["ketThuc"] is None:
+        return True
     if db.get_bind().dialect.name == "mysql":
         return db.scalar(text("SELECT IS_FREE_LOCK(:t)"), {"t": _TEN_KHOA}) == 0
-    return _lan_cuoi is not None and _lan_cuoi["ketThuc"] is None
+    return False
 
 
 def ket_qua_chi_tiet(db: Session) -> KetQuaThuThapOut:

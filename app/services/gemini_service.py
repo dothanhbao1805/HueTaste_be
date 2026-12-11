@@ -9,6 +9,7 @@ import httpx
 
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError
+from app.core.han_thu_thap import cho, timeout_ngoai
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ def generate_json(prompt: str, schema: dict[str, Any], *, temperature: float = 0
                     _URL.format(model=model),
                     headers={"x-goog-api-key": settings.GEMINI_API_KEY},
                     json=body,
-                    timeout=settings.HTTP_TIMEOUT_GIAY * 4,
+                    timeout=timeout_ngoai(settings.HTTP_TIMEOUT_GIAY * 4),
                 )
             except httpx.TimeoutException:
                 # đã chờ tới 2 phút: thử lại cùng model chỉ mất thêm thời gian -> sang model kế
@@ -82,7 +83,7 @@ def generate_json(prompt: str, schema: dict[str, Any], *, temperature: float = 0
             logger.warning("Gemini %s lần %s/%s thất bại: %s", model, lan + 1, so_lan_thu, loi_cuoi[:120])
             if lan < so_lan_thu - 1:
                 # 429 (vượt RPM free tier) / 503 (quá tải) thường hết sau vài giây
-                time.sleep(5 * 2**lan)
+                cho(5 * 2**lan)
         _qua_tai_den[model] = time.monotonic() + _NGHI_MODEL_QUA_TAI_GIAY
         logger.warning("Gemini %s không dùng được (%s), tạm bỏ qua 10 phút và chuyển model dự phòng", model, loi_cuoi[:80])
     raise ExternalServiceError(f"Gemini không trả được kết quả ở mọi model: {loi_cuoi}")

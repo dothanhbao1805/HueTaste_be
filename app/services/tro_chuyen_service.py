@@ -5,7 +5,7 @@ rồi gửi lại functionResponse (tối đa MAX_VONG_TOOL vòng) -> lưu câu 
 """
 import logging
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from pydantic import ValidationError
@@ -30,7 +30,7 @@ from app.schemas.tro_chuyen import (
     TinNhanOut,
     TraLoiOut,
 )
-from app.services import dia_diem_service, gemini_service, goi_y_service, mon_an_service, vector_service
+from app.services import dia_diem_service, gemini_service, goi_y_service, mon_an_service
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +49,8 @@ Trả lời bằng tiếng Việt, thân thiện, ngắn gọn (tối đa khoả
 QUY TẮC DỮ LIỆU (bắt buộc):
 - Món ăn và quán ăn của ứng dụng CHỈ lấy từ kết quả các công cụ (tool). Khi người dùng cần gợi ý món, tìm quán, \
 tìm món, hoặc xem chi tiết một món/quán thì PHẢI gọi tool tương ứng.
+- Khi người dùng mô tả muốn ăn món phù hợp hoàn cảnh hoặc khẩu vị mà chưa nêu tên món (ví dụ muốn ăn \
+món ấm bụng ngày mưa), dùng goi_y_mon_an. Khi họ nêu tên món, nguyên liệu hoặc tên quán, dùng tool tra cứu tương ứng.
 - Tuyệt đối không nêu tên quán, địa chỉ, giá, giờ mở cửa nào không có trong kết quả tool. Tool không có kết quả thì \
 nói rõ ứng dụng chưa có dữ liệu đó, đừng tự bịa và đừng đề xuất món/quán khác khi chưa gọi tool kiểm tra.
 - Khi tool đã trả món/quán thì ứng dụng tự hiện thẻ chi tiết: bạn chỉ cần dẫn dắt ngắn gọn và nêu vài món/quán nổi bật \
@@ -103,26 +105,6 @@ TOOLS: list[dict[str, Any]] = [
                 "tuKhoa": {"type": "STRING", "description": "Tên món ăn"},
                 "nguyenLieu": {"type": "STRING", "description": "Nguyên liệu chính, ví dụ: tôm, thịt bò"},
             },
-        },
-    },
-    {
-        "name": "tim_theo_y_nghia",
-        "description": (
-            "Tìm món/quán theo Ý NGHĨA khi người dùng mô tả nhu cầu, cảm giác hay hoàn cảnh mà không nêu tên món, "
-            "ví dụ 'món ấm bụng ngày mưa', 'đồ ăn nhẹ thanh mát', 'quán có món chay'. "
-            "Nếu người dùng nêu đúng tên món/quán thì dùng tim_mon_an / tim_dia_diem."
-        ),
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "cauHoi": {"type": "STRING", "description": "Nhu cầu của người dùng, viết lại ngắn gọn rõ nghĩa"},
-                "loai": {
-                    "type": "STRING",
-                    "enum": ["mon_an", "dia_diem", "tat_ca"],
-                    "description": "Tìm món, quán hay cả hai (mặc định mon_an)",
-                },
-            },
-            "required": ["cauHoi"],
         },
     },
     {
@@ -322,27 +304,6 @@ class _PhienTool:
             return {"monAn": [], "ghiChu": "Không tìm thấy món phù hợp trong dữ liệu của ứng dụng"}
         return {"monAn": [_mon_rut_gon(m) for m in page.items], "tong": page.total}
 
-    def _tim_theo_y_nghia(self, a: dict[str, Any]) -> dict[str, Any]:
-        cau_hoi = str(a.get("cauHoi") or "").strip()[:500]
-        if not cau_hoi:
-            return {"loi": "Cần mô tả nhu cầu để tìm"}
-        loai = a.get("loai") if a.get("loai") in ("mon_an", "dia_diem", "tat_ca") else "mon_an"
-        mon, quan = vector_service.tim(
-            self.db, cau_hoi, tim_mon=loai != "dia_diem", tim_quan=loai != "mon_an", so_ket_qua=SO_KET_QUA_TOOL
-        )
-        ds_mon = [MonAnOut.model_validate(m) for m, _ in mon]
-        ds_quan = [dia_diem_service.dia_diem_out(q) for q, _ in quan]
-        for m in ds_mon:
-            self._them_mon(m)
-        for q in ds_quan:
-            self._them_quan(q)
-        if not ds_mon and not ds_quan:
-            return {"monAn": [], "diaDiem": [], "ghiChu": "Không có món/quán nào đủ phù hợp trong dữ liệu của ứng dụng"}
-        return {
-            "monAn": [_mon_rut_gon(o, doPhuHop=f"{round(d * 100)}%") for o, (_, d) in zip(ds_mon, mon)],
-            "diaDiem": [_quan_rut_gon(o, doPhuHop=f"{round(d * 100)}%") for o, (_, d) in zip(ds_quan, quan)],
-        }
-
     def _chi_tiet_mon_an(self, a: dict[str, Any]) -> dict[str, Any]:
         id_mon = _uuid(a.get("idMonAn")) if a.get("idMonAn") else None
         if id_mon is None and a.get("tenMon"):
@@ -486,22 +447,28 @@ def gui_tin_nhan(db: Session, user: NguoiDung, id_cuoc: uuid.UUID, body: GuiTinN
     if not cuoc.tieuDe:
         cuoc.tieuDe = noi_dung[:50]
     # tin cuối là chính câu hỏi này và chưa được trả lời: app đang "Thử lại" sau lỗi, không lưu thêm bản nữa
-    cuoi = tro_chuyen_repo.lich_su_text(db, id_cuoc, 1)
-    if cuoi and cuoi[0].nguoiGui == NGUOI_DUNG and cuoi[0].noiDung == noi_dung:
-        tin_user = cuoi[0]
+    lich_su = tro_chuyen_repo.lich_su_text(db, id_cuoc, SO_TIN_LICH_SU)
+    cuoi = lich_su[-1] if lich_su else None
+    if cuoi and cuoi.nguoiGui == NGUOI_DUNG and cuoi.noiDung == noi_dung:
+        tin_user = cuoi
     else:
+        ngay_gui = datetime.now().replace(microsecond=0)
+        if cuoi:
+            # MySQL TIMESTAMP chính xác tới giây. Hai lượt liên tiếp cần mốc khác nhau.
+            ngay_gui = max(ngay_gui, cuoi.ngayTao.replace(microsecond=0) + timedelta(seconds=1))
         tin_user = tro_chuyen_repo.create_tin_nhan(
-            db, datetime.now(), idCuocTroChuyen=id_cuoc, nguoiGui=NGUOI_DUNG, noiDung=noi_dung, loaiNoiDung=LOAI_TEXT
+            db, ngay_gui, idCuocTroChuyen=id_cuoc, nguoiGui=NGUOI_DUNG, noiDung=noi_dung, loaiNoiDung=LOAI_TEXT
         )
+        lich_su = [*lich_su, tin_user][-SO_TIN_LICH_SU:]
     db.commit()  # lưu tin người dùng trước: Gemini lỗi thì tin vẫn còn, chỉ không có câu trả lời
 
-    contents = _contents_tu_lich_su(tro_chuyen_repo.lich_su_text(db, id_cuoc, SO_TIN_LICH_SU))
+    contents = _contents_tu_lich_su(lich_su)
     phien = _PhienTool(db, user, body.viDo, body.kinhDo)
     tra_loi = hoi_dap(contents, phien)
     if not tra_loi:
         raise ExternalServiceError("Trợ lý ảo chưa trả lời được, bạn thử hỏi lại nhé", "CHATBOT_TRA_LOI_RONG")
 
-    bay_gio = datetime.now()
+    bay_gio = max(datetime.now().replace(microsecond=0), tin_user.ngayTao)
     tin_tra_loi = tro_chuyen_repo.create_tin_nhan(
         db, bay_gio, idCuocTroChuyen=id_cuoc, nguoiGui=TRO_LY, noiDung=tra_loi, loaiNoiDung=LOAI_TEXT
     )

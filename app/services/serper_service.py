@@ -1,4 +1,4 @@
-"""Tìm quán qua Serper (serper.dev): kết quả Google Maps dạng JSON, không cần billing Google Cloud.
+"""Tìm quán, ảnh và trang web qua Serper (serper.dev).
 
 Serper không công bố schema chi tiết nên parse mềm dẻo: id lấy placeId -> cid -> fid,
 giờ mở cửa nhận cả dict lẫn list.
@@ -9,9 +9,11 @@ import httpx
 
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError
+from app.core.han_thu_thap import timeout_ngoai
 
 _MAPS_URL = "https://google.serper.dev/maps"
 _IMAGES_URL = "https://google.serper.dev/images"
+_SEARCH_URL = "https://google.serper.dev/search"
 _ZOOM = 14  # ~ vài km quanh tâm, đủ cho nội thành Huế
 
 
@@ -21,6 +23,30 @@ def _key() -> str:
     return settings.SERPER_API_KEY
 
 
+def tim_web(tu_khoa: str, so_ket_qua: int = 5) -> list[str]:
+    """Chỉ trả URL organic. Đoạn trích tìm kiếm không phải dữ liệu nguồn."""
+    try:
+        r = httpx.post(
+            _SEARCH_URL,
+            json={"q": tu_khoa, "gl": "vn", "hl": "vi", "num": so_ket_qua},
+            headers={"X-API-KEY": _key()},
+            timeout=timeout_ngoai(settings.HTTP_TIMEOUT_GIAY),
+        )
+        r.raise_for_status()
+        data = r.json()
+    except (httpx.HTTPError, ValueError) as e:
+        raise ExternalServiceError("Serper không trả được kết quả tìm kiếm web", "SERPER_SEARCH_ERROR") from e
+    if not isinstance(data, dict) or not isinstance(data.get("organic", []), list) or (
+        "organic" not in data and "searchParameters" not in data
+    ):
+        raise ExternalServiceError("Phản hồi tìm kiếm Serper không hợp lệ", "SERPER_SEARCH_ERROR")
+    links = [
+        item["link"] for item in data.get("organic", [])
+        if isinstance(item, dict) and isinstance(item.get("link"), str)
+    ]
+    return list(dict.fromkeys(links))[:so_ket_qua]
+
+
 def tim_quan(tu_khoa: str, vi_do: float, kinh_do: float, so_ket_qua: int = 10) -> list[dict[str, Any]]:
     body = {"q": tu_khoa, "ll": f"@{vi_do},{kinh_do},{_ZOOM}z", "gl": "vn", "hl": "vi"}
     try:
@@ -28,7 +54,7 @@ def tim_quan(tu_khoa: str, vi_do: float, kinh_do: float, so_ket_qua: int = 10) -
             _MAPS_URL,
             json=body,
             headers={"X-API-KEY": _key(), "Content-Type": "application/json"},
-            timeout=settings.HTTP_TIMEOUT_GIAY,
+            timeout=timeout_ngoai(settings.HTTP_TIMEOUT_GIAY),
         )
         r.raise_for_status()
     except httpx.HTTPError as e:
@@ -44,7 +70,7 @@ def tim_anh(tu_khoa: str, so_anh: int = 10) -> list[dict[str, Any]]:
             _IMAGES_URL,
             json=body,
             headers={"X-API-KEY": _key(), "Content-Type": "application/json"},
-            timeout=settings.HTTP_TIMEOUT_GIAY,
+            timeout=timeout_ngoai(settings.HTTP_TIMEOUT_GIAY),
         )
         r.raise_for_status()
     except httpx.HTTPError as e:

@@ -118,7 +118,6 @@ def test_admin_dich_mon_ngay_trong_luot_thu_thap(db_session, monkeypatch, loai, 
         return [{"id": str(id_mon), "tenHienThiEn": "Hue dish", "moTaEn": ""}]
 
     monkeypatch.setattr(thu_thap_service, buoc, thu_thap_gia)
-    monkeypatch.setattr(thu_thap_service, "_cap_nhat_vector_an_toan", lambda db: None)
     monkeypatch.setattr(thu_thap_service, "_lan_cuoi", None)
     monkeypatch.setattr(llm_service, "generate_json", dich_gia)
 
@@ -135,7 +134,6 @@ def test_admin_dich_mon_ngay_trong_luot_thu_thap(db_session, monkeypatch, loai, 
 def test_luot_admin_khong_co_mon_can_dich(db_session, monkeypatch):
     sessions = sessionmaker(bind=db_session.get_bind())
     monkeypatch.setattr(thu_thap_service, "thu_thap_dia_diem", lambda *_args: {"quanMoi": 1})
-    monkeypatch.setattr(thu_thap_service, "_cap_nhat_vector_an_toan", lambda db: None)
     monkeypatch.setattr(thu_thap_service, "_lan_cuoi", None)
 
     def khong_duoc_goi(*_args, **_kwargs):

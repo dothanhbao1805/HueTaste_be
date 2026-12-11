@@ -73,7 +73,7 @@ Interactive API docs: <http://localhost:8000/docs>
 |---|---|
 | `GROQ_API_KEY`, `GEMINI_API_KEY` | Data pipeline |
 | `GEMINI_API_KEY` | Dish recognition and chatbot |
-| `SERPER_API_KEY` | Restaurant and image search |
+| `SERPER_API_KEY` | Restaurant, image and nutrition source search |
 | `GOOGLE_CLIENT_ID` | Google sign-in |
 | `SMTP_*` | Sending email (without `SMTP_HOST`, emails are printed to the console) |
 
@@ -89,6 +89,15 @@ These commands call external APIs and use their quota.
 ```
 
 `python -m scripts.worker` runs the same pipeline on the schedule set in `.env`.
+Each scheduled dish collection, restaurant collection and nutrition run has a 10-minute limit. Committed results are kept when the run reaches its deadline.
+
+The worker also checks active dishes for nutrition data. With `SERPER_API_KEY` set, the default schedule is 04:00 Vietnam time (`LICH_DINH_DUONG`) and the default batch size is 20 (`DINH_DUONG_SO_MON`). Set `LICH_DINH_DUONG=` to disable scheduling. After applying migration `0012`, run a batch on demand with:
+
+```powershell
+.venv\Scripts\python -m scripts.bo_sung_dinh_duong --so-mon 20
+```
+
+Each batch skips dishes that already have sourced data. Dishes without a qualifying source are eligible again after seven days. A Serper search error stops the current batch, so the failed dish can be retried on the next run.
 
 ## Project structure
 

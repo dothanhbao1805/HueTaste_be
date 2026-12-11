@@ -6,6 +6,8 @@ của app và đọc magic bytes, không tin vào mã 200 hay Content-Type.
 """
 import httpx
 
+from app.core.han_thu_thap import timeout_ngoai
+
 OK = "ok"
 HONG = "hong"  # chắc chắn không dùng được
 TAM_THOI = "tam_thoi"  # lỗi mạng/máy chủ: chưa kết luận được, không được xoá dữ liệu vì lý do này
@@ -33,7 +35,7 @@ def kiem_tra(url: str, timeout: float = _TIMEOUT_GIAY, khi_qua_han: str = TAM_TH
             "GET",
             url,
             headers={"User-Agent": _UA_APP, "Accept-Encoding": "identity"},
-            timeout=timeout,
+            timeout=timeout_ngoai(timeout),
             follow_redirects=True,
         ) as r:
             if r.status_code == 429 or r.status_code >= 500:

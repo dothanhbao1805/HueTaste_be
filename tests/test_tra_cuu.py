@@ -1,11 +1,13 @@
 from decimal import Decimal
 import uuid
+import time
+from datetime import datetime
 
 from app.core.config import settings
 from app.core.constants import LoaiThuThap
 from app.models import DiaDiem
 from app.repositories import anh_repo
-from app.services import thu_thap_service
+from app.services import admin_thu_thap_service, thu_thap_service
 from tests.conftest import auth_header
 from tests.du_lieu_mau import tao_du_lieu
 
@@ -139,19 +141,30 @@ def test_so_thich_cua_toi(client, db_session, user_token):
 
 def test_admin_thu_thap(client, admin_user, user_token, monkeypatch):
     goi = []
-    monkeypatch.setattr(
-        thu_thap_service,
-        "chay",
-        lambda loai, so_mon=None, **kw: goi.append((loai, so_mon, kw["toi_da_phut"], kw["dich_sau_thu_thap"])),
-    )
+    monkeypatch.setattr(thu_thap_service, "_lan_cuoi", None)
+    monkeypatch.setattr(settings, "THU_THAP_TOI_DA_PHUT", 12)
+
+    def chay_gia(loai, so_mon, han_chot):
+        goi.append((loai, so_mon, han_chot - time.monotonic()))
+        thu_thap_service._lan_cuoi["ketThuc"] = datetime.now()
+
+    monkeypatch.setattr(admin_thu_thap_service, "chay", chay_gia)
     assert client.post(f"{API}/admin/thu-thap", json={}, headers=auth_header(user_token)).status_code == 403
 
     token = client.post(
         f"{API}/auth/admin/login", json={"email": "admin@test.com", "matKhau": "adminpass123"}
     ).json()["accessToken"]
-    r = client.post(f"{API}/admin/thu-thap", json={"loai": "mon_an", "soMon": 20}, headers=auth_header(token))
-    # lần chạy từ trang admin luôn mang giới hạn thời gian cấu hình
-    assert r.status_code == 202 and goi == [("mon_an", 20, settings.THU_THAP_TOI_DA_PHUT, True)]
+    h = auth_header(token)
+    for body in ({"loai": "tat_ca", "soMon": 6}, {"loai": "mon_an", "soMon": 11}):
+        assert client.post(f"{API}/admin/thu-thap", json=body, headers=h).status_code == 422
+    assert not goi
+    for body in ({"loai": "tat_ca", "soMon": 5}, {"loai": "mon_an", "soMon": 10},
+                 {"loai": "tat_ca"}, {"loai": "mon_an"}, {"loai": "dia_diem", "soMon": 120}):
+        assert client.post(f"{API}/admin/thu-thap", json=body, headers=h).status_code == 202
+    assert [(loai, so_mon) for loai, so_mon, _ in goi] == [
+        ("tat_ca", 5), ("mon_an", 10), ("tat_ca", 5), ("mon_an", 10), ("dia_diem", None),
+    ]
+    assert all(0 < con_lai <= 300 for _, _, con_lai in goi)
 
 
 def test_admin_thu_thap_trang_thai(client, admin_user, user_token, db_session, monkeypatch):

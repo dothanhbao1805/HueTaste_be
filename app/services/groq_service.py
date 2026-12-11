@@ -5,13 +5,13 @@ mảng kết quả được bọc trong {"ketQua": [...]}; giá trị ngoài enu
 """
 import json
 import logging
-import time
 from typing import Any
 
 import httpx
 
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError
+from app.core.han_thu_thap import cho, timeout_ngoai
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +79,7 @@ def generate_json(prompt: str, schema: dict[str, Any], *, temperature: float = 0
                     _URL,
                     headers={"Authorization": f"Bearer {settings.GROQ_API_KEY}"},
                     json=body,
-                    timeout=settings.HTTP_TIMEOUT_GIAY * 4,
+                    timeout=timeout_ngoai(settings.HTTP_TIMEOUT_GIAY * 4),
                 )
             except httpx.HTTPError as e:
                 r, loi_cuoi = None, f"lỗi mạng: {e}"
@@ -97,6 +97,6 @@ def generate_json(prompt: str, schema: dict[str, Any], *, temperature: float = 0
                     raise ExternalServiceError(f"Groq ({model}) lỗi {loi_cuoi}")
             logger.warning("Groq %s lần %s/%s thất bại: %s", model, lan + 1, so_lan_thu, loi_cuoi[:120])
             if lan < so_lan_thu - 1:
-                time.sleep(3 * 2**lan)
+                cho(3 * 2**lan)
         logger.warning("Groq %s không dùng được, chuyển model dự phòng", model)
     raise ExternalServiceError(f"Groq không phản hồi: {loi_cuoi}")

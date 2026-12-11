@@ -3,9 +3,10 @@
 ## Pipeline thu thập (tự động, không cần admin duyệt)
 `app/services/thu_thap_service.py`. Điểm vào chung là `chay(loai, so_mon)`, được gọi từ:
 - **Worker** `python -m scripts.worker [--chay-ngay]`: APScheduler, tiến trình riêng, không chạy chung uvicorn. Lịch đặt trong `.env`: `LICH_MON_AN` (mặc định 03:00 ngày 1 hằng tháng), `LICH_DIA_DIEM` (03:00 thứ Hai).
+  - Cào món, cào địa điểm và bổ sung dinh dưỡng theo lịch có tối đa **10 phút cho từng lượt**. Worker dừng tiến trình khi chạm hạn và giữ kết quả đã commit. Món đang tra dinh dưỡng dở vẫn đủ điều kiện cho lượt sau.
 - **CLI** `python -m scripts.thu_thap_du_lieu --mon-an --so-mon 20` hoặc `--dia-diem`.
-- **Admin** `POST /api/v1/admin/thu-thap` `{loai, soMon}`: chạy bằng BackgroundTasks, trả 202; đang có lần chạy → 409 `THU_THAP_DANG_CHAY`; trạng thái ở `GET /admin/thu-thap/trang-thai`.
-  - **Giới hạn thời gian `THU_THAP_TOI_DA_PHUT`** (mặc định 5, 0 = tắt): chỉ lần chạy của admin (truyền `toi_da_phut` vào `chay`), tính riêng cho bước thu thập và bước dịch. `_het_gio(han_chot)` kiểm tra ở ranh giới lô món / món, nên vượt được vài chục giây (mỗi lần gọi dịch vụ ngoài tối đa `HTTP_TIMEOUT_GIAY`). Hết giờ: bước đó thêm `hetGio=1, daXuLy` vào thống kê (quán thêm `tongMon`), bước sau bị bỏ, `ketQua.hetGio=True`; dữ liệu đã lưu giữ nguyên. Worker/CLI không giới hạn.
+- **Admin** `POST /api/v1/admin/thu-thap` `{loai, soMon?}` trả 202. Chọn **Tất cả** tối đa 5 món, **Món ăn** tối đa 10 món. Đang có lượt chạy trả 409 `THU_THAP_DANG_CHAY`. Xem tiến độ ở `GET /admin/thu-thap/trang-thai`.
+  - `THU_THAP_TOI_DA_PHUT` mặc định 5 và được giới hạn trong khoảng 1–5 phút. Hạn tính từ lúc nhận lượt, dùng chung cho cào món, tìm quán và tra dinh dưỡng. Backend giám sát tiến trình riêng để ngắt lời gọi còn treo lúc hết giờ. `ketQua.hetGio=true` và dữ liệu đã commit được giữ lại. Worker và CLI dùng lịch/giới hạn riêng.
 
 ### LLM (`app/services/llm_service.py`)
 - Thử lần lượt các nhà cung cấp; chưa có key thì bỏ qua, lỗi thì chuyển sang bên kế tiếp. Không có key nào → lỗi `LLM_NOT_CONFIGURED`.
@@ -56,6 +57,13 @@
 4. **Khoá chạy:** `khoa_thu_thap` dùng `GET_LOCK('huetaste_thu_thap', 0)` trên một connection riêng. Lần chạy thứ hai sẽ bỏ qua và ghi log. Trên SQLite (test) không dùng khoá.
 
 Thiếu `GEMINI_API_KEY` hoặc `SERPER_API_KEY` thì pipeline dừng và trả `{"loi": ...}`. Lỗi lẻ của một món chỉ được ghi log rồi chạy tiếp.
+
+## Bổ sung dinh dưỡng
+
+- `dinh_duong_service.chay` là tác vụ độc lập của `scripts.worker` cho món `active`. `LICH_DINH_DUONG` mặc định 04:00 giờ Việt Nam và `DINH_DUONG_SO_MON` mặc định 20. Có thể chạy một lô bằng `python -m scripts.bo_sung_dinh_duong --so-mon 20`.
+- Lượt admin ưu tiên cào món và quán, rồi tra dinh dưỡng cho món mới `active` trong thời gian còn lại. Món đang tra dở khi hết giờ giữ nguyên thời điểm tra, để worker 04:00 tiếp tục bổ sung.
+- Serper Search trả URL ứng viên. `nguon_dinh_duong_service` đọc HTML qua HTTPS và chấp nhận JSON-LD `Recipe` có tên khớp, có hướng dẫn chế biến, ghi rõ khối lượng của `NutritionInformation.servingSize` và đơn vị từng chỉ số. Bộ đọc HTML còn nhận bảng có tên món khớp, tiêu đề ghi rõ cơ sở theo khối lượng thành phẩm và từng ô có đơn vị. Khi tìm chung chưa có kết quả phù hợp, Serper tìm thêm trong danh mục có bảng thành phần món ăn. Ví dụ, một khẩu phần `250 g` có `320 kcal` cho `128 kcal` trên 100 g. Giá trị được lưu cùng URL trang nguồn và phụ thuộc vào công thức ở trang đó.
+- Món đã có số liệu và nguồn được bỏ qua. Worker tra lại món chưa tìm được nguồn sau ít nhất bảy ngày. Để tra lại ngay một nhóm món còn thiếu, dùng `python -m scripts.bo_sung_dinh_duong --id-mon <uuid-1> --id-mon <uuid-2>`. Lỗi Serper dừng lô và giữ nguyên dữ liệu đã lưu. API chi tiết món và scan chỉ đọc kết quả trong DB.
 
 ## Gợi ý `POST /api/v1/goi-y`
 `app/services/goi_y_service.py`: **content-based + luật ngữ cảnh, chấm điểm có trọng số**. Không dùng ML và không gọi LLM khi người dùng bấm gợi ý.
@@ -119,11 +127,7 @@ Chống lạm dụng quota free: `SCAN_TOI_DA_MOI_NGAY` lượt/người/ngày (
 ## Bản dịch tiếng Anh của món ăn
 
 Sau khi áp dụng migration 0011, chạy `python -m scripts.dich_mon_an` để bổ sung bản dịch cho món active.
-Cần cấu hình GEMINI_API_KEY. Khi admin bấm thu thập, tác vụ nền dịch các món đủ điều kiện vừa được ghi nhận
-trong chính lượt đó, kể cả món được xác minh nhờ bước tìm quán. Bước dịch có thời lượng riêng theo
-THU_THAP_TOI_DA_PHUT và kiểm tra hạn trước mỗi lô. Trạng thái báo giaiDoan=dich trong lúc dịch. Kết quả
-có dichMonAn gồm daDich và chuaDich, hoặc loiDichMonAn khi không lấy được thống kê.
-Worker chạy mỗi 15 phút để dịch bù các món còn thiếu.
+Cần cấu hình `GEMINI_API_KEY`. Worker chạy mỗi 15 phút để dịch các món đủ điều kiện còn thiếu bản dịch, gồm món mới từ lượt admin.
 Dữ liệu gốc vẫn là tenMon và moTa, dùng cho chống trùng, gợi ý và đối chiếu nguồn.
 Các API tra cứu, gợi ý, yêu thích và thực đơn quán trả thêm tenHienThi và moTaHienThi theo
 Accept-Language. Nếu thiếu bản dịch, API dùng giá trị tiếng Việt.

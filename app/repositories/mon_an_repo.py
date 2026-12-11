@@ -1,6 +1,7 @@
 import uuid
 from collections import defaultdict
 from collections.abc import Collection
+from datetime import datetime
 
 from sqlalchemy import delete, exists, func, or_, select
 from sqlalchemy.orm import Session
@@ -74,6 +75,34 @@ def replace_che_do_an(db: Session, id_mon: uuid.UUID, ids: list[uuid.UUID]) -> N
 
 def list_active(db: Session) -> list[MonAn]:
     return list(db.scalars(select(MonAn).where(MonAn.trangThai == _ACTIVE).order_by(MonAn.tenMon)).all())
+
+
+def _chua_co_dinh_duong() -> ColumnElement[bool]:
+    return or_(
+        MonAn.nguonDinhDuong.is_(None),
+        MonAn.nguonDinhDuong == "",
+        MonAn.nangLuongKcal.is_(None) & MonAn.damG.is_(None)
+        & MonAn.carbohydrateG.is_(None) & MonAn.chatBeoG.is_(None),
+    )
+
+
+def list_cho_tra_dinh_duong(
+    db: Session, truoc: datetime, size: int, *, ids_mon: Collection[uuid.UUID] | None = None
+) -> list[tuple[uuid.UUID, str]]:
+    stmt = select(MonAn.idMonAn, MonAn.tenMon).where(MonAn.trangThai == _ACTIVE, _chua_co_dinh_duong())
+    if ids_mon is None:
+        stmt = stmt.where(or_(MonAn.lanTraDinhDuong.is_(None), MonAn.lanTraDinhDuong <= truoc))
+    else:
+        stmt = stmt.where(MonAn.idMonAn.in_(ids_mon))
+    stmt = stmt.order_by(MonAn.lanTraDinhDuong, MonAn.idMonAn).limit(size)
+    return [(row.idMonAn, row.tenMon) for row in db.execute(stmt)]
+
+
+def get_de_luu_dinh_duong(db: Session, id_mon: uuid.UUID) -> MonAn | None:
+    stmt = select(MonAn).where(
+        MonAn.idMonAn == id_mon, MonAn.trangThai == _ACTIVE, _chua_co_dinh_duong()
+    ).with_for_update()
+    return db.scalar(stmt)
 
 
 def _dieu_kien_cho_dich(ids_mon: Collection[uuid.UUID] | None) -> list[ColumnElement[bool]]:

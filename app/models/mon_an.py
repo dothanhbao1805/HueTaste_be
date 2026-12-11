@@ -41,6 +41,12 @@ class MonAn(Base):
     tenChuanHoa: Mapped[str] = mapped_column(String(255), nullable=False)
     maWikipedia: Mapped[int | None] = mapped_column(Integer, nullable=True)
     nguonThamKhao: Mapped[str | None] = mapped_column(Text, nullable=True)
+    nangLuongKcal: Mapped[Decimal | None] = mapped_column(Numeric(8, 3), nullable=True)
+    damG: Mapped[Decimal | None] = mapped_column(Numeric(8, 3), nullable=True)
+    carbohydrateG: Mapped[Decimal | None] = mapped_column(Numeric(8, 3), nullable=True)
+    chatBeoG: Mapped[Decimal | None] = mapped_column(Numeric(8, 3), nullable=True)
+    nguonDinhDuong: Mapped[str | None] = mapped_column(Text, nullable=True)
+    lanTraDinhDuong: Mapped[datetime | None] = mapped_column(TIMESTAMP, nullable=True)
     ngayTao: Mapped[datetime] = mapped_column(TIMESTAMP, nullable=False, server_default=func.now())
     ngayCapNhat: Mapped[datetime] = mapped_column(
         TIMESTAMP, nullable=False, server_default=func.now(), onupdate=func.now()

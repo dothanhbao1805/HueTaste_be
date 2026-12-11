@@ -20,6 +20,7 @@ from app.schemas.mon_an import (
     AnhOut,
     CheDoAnOut,
     DanhMucOut,
+    DinhDuongOut,
     MonAnChiTietOut,
     MonAnOut,
     MonAnTimKiemOut,
@@ -108,6 +109,16 @@ def _chi_tiet(db: Session, mon: MonAn, user: NguoiDung | None, ngon_ngu: str = "
     anh = [AnhOut.model_validate(a) for a in anh_repo.list_mon(db, id_mon)]
     if mon.hinhAnh and all(a.url != mon.hinhAnh for a in anh):
         anh.insert(0, AnhOut(url=mon.hinhAnh))  # ảnh bìa luôn đứng đầu gallery
+    chi_so = (mon.nangLuongKcal, mon.damG, mon.carbohydrateG, mon.chatBeoG)
+    dinh_duong = None
+    if mon.nguonDinhDuong and any(so is not None for so in chi_so):
+        dinh_duong = DinhDuongOut(
+            nangLuongKcal=mon.nangLuongKcal,
+            damG=mon.damG,
+            carbohydrateG=mon.carbohydrateG,
+            chatBeoG=mon.chatBeoG,
+            nguon=mon.nguonDinhDuong,
+        )
     return MonAnChiTietOut(
         **MonAnOut.theo_ngon_ngu(mon, ngon_ngu).model_dump(),
         anh=anh,
@@ -124,4 +135,5 @@ def _chi_tiet(db: Session, mon: MonAn, user: NguoiDung | None, ngon_ngu: str = "
             for link, dd in quan
         ],
         daYeuThich=user is not None and yeu_thich_repo.get(db, user.idNguoiDung, id_mon=id_mon) is not None,
+        dinhDuong=dinh_duong,
     )

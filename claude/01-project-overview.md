@@ -16,6 +16,7 @@ Models: đủ 24 bảng DB `huetaste` (+ migration 0002 chống trùng). Đã l�
 - Auth: đăng ký, đăng nhập user/admin, đăng nhập Google (`POST /auth/google`, không đổi schema: user Google lưu mật khẩu ngẫu nhiên, ghép theo email), refresh token, quên/đặt lại mật khẩu; hồ sơ, đổi mật khẩu.
 - Admin: quản lý người dùng (tìm, lọc, phân trang, khóa/mở); kích hoạt thu thập dữ liệu.
 - Pipeline dữ liệu tự động (LLM Groq/Gemini → Wikipedia → Serper) + worker định kỳ, chống trùng 4 lớp.
+- Worker bổ sung dinh dưỡng theo lô từ trang công thức, công bố theo 100 g trong chi tiết món và kết quả scan món có trong danh mục.
 - Tra cứu: danh mục, món ăn (tên không dấu, nguyên liệu, chi tiết), địa điểm (theo khoảng cách, chi tiết).
 - Sở thích & chế độ ăn của người dùng.
 - Gợi ý món + quán theo ngữ cảnh (giờ, thời tiết, âm lịch, vị trí, ngân sách, ghi chú) có lý do giải thích.

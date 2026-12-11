@@ -1,14 +1,22 @@
 """Pipeline thu thập với Gemini/Wikipedia/Serper giả (monkeypatch), chạy trên SQLite."""
 import json
 import time
+from decimal import Decimal
+from datetime import datetime
 
 import pytest
 from sqlalchemy import func, select
+from sqlalchemy.orm import sessionmaker
 
+from app.core.config import settings
 from app.core.constants import LoaiThuThap
+from app.core.exceptions import ExternalServiceError
 from app.models import CheDoAn, DiaDiem, MonAn, MonAnDiaDiem, MonAnSoThich, NguyenLieu, SoThich
 from app.repositories import anh_repo, mon_an_repo
-from app.services import kiem_tra_anh_service, llm_service, serper_service, thu_thap_service, wikipedia_service
+from app.services import (
+    admin_thu_thap_service, dich_mon_an_service, dinh_duong_service, kiem_tra_anh_service, llm_service,
+    serper_service, thu_thap_service, wikipedia_service,
+)
 from tests.conftest import auth_header
 
 WIKI = {
@@ -281,6 +289,98 @@ def test_admin_xem_ket_qua_va_chi_tiet_lan_chay(client, admin_user, user_token, 
     gia_lap["danh_sach"] = [{"tenMon": "Bún bò Huế", "danhMuc": "Bún - Bánh canh - Mì"}]
     thu_thap_service.thu_thap_mon_an(db_session, 5)  # ngoài chay(): không ghi vào kết quả
     assert client.get(f"{url}/ket-qua", headers=h).json() == kq
+
+
+@pytest.mark.parametrize(("loai", "loi_serper"), [
+    ("mon_an", False), ("tat_ca", False), ("dia_diem", False), ("mon_an", True),
+])
+def test_admin_tra_dinh_duong_cac_mon_moi_sau_luu(client, admin_user, db_session, gia_lap, monkeypatch, loai, loi_serper):
+    url = "/api/v1/admin/thu-thap"
+    token = client.post(
+        "/api/v1/auth/admin/login", json={"email": "admin@test.com", "matKhau": "adminpass123"}
+    ).json()["accessToken"]
+    headers = auth_header(token)
+    sessions = sessionmaker(bind=db_session.get_bind())
+    monkeypatch.setattr(thu_thap_service, "_lan_cuoi", None)
+    monkeypatch.setattr(admin_thu_thap_service, "chay", lambda loai, so_mon, han: thu_thap_service.chay(
+        loai, so_mon, session_factory=sessions, tra_dinh_duong_mon_moi=True, han_chot_tuyet_doi=han,
+    ))
+    monkeypatch.setattr(settings, "SERPER_API_KEY", "key-gia")
+    gia_lap["danh_sach"] = [{"tenMon": "Bún bò Huế", "danhMuc": "Bún - Bánh canh - Mì"}]
+    thu_thap_service.thu_thap_mon_an(db_session, 5)
+    gia_lap["danh_sach"] = [
+        {"tenMon": ten, "danhMuc": "Bánh Huế"}
+        for ten in ("Bún bò", "Bánh bèo", "Bánh khoái", "Món bịa đặt")
+    ]
+    gia_lap["places"] = {"Bánh khoái Huế": [_place("p1", "Bánh khoái Lạc Thiện")]}
+    su_kien = []
+
+    def tra_cuu_gia(ten):
+        with sessions() as db:
+            assert db.scalar(select(MonAn.trangThai).where(MonAn.tenMon == ten)) == "active"
+        su_kien.append(ten)
+        if loi_serper:
+            raise ExternalServiceError("Serper lỗi", "SERPER_SEARCH_ERROR")
+        return "https://example.org/cong-thuc", {"nangLuongKcal": Decimal(130)}
+
+    def dich_gia(*args, **kwargs):
+        pytest.fail("Lượt admin giao bản dịch cho worker định kỳ")
+
+    tim_quan = serper_service.tim_quan
+
+    def tim_quan_gia(*args, **kwargs):
+        if args[0] == "Bánh khoái Huế":
+            su_kien.append("xác minh Bánh khoái")
+        return tim_quan(*args, **kwargs)
+
+    monkeypatch.setattr(dinh_duong_service, "tra_cuu", tra_cuu_gia)
+    monkeypatch.setattr(dich_mon_an_service, "chay", dich_gia)
+    monkeypatch.setattr(serper_service, "tim_quan", tim_quan_gia)
+    r = client.post(url, json={"loai": loai, "soMon": 5}, headers=headers)
+    assert r.status_code == 202
+    ket_qua = client.get(f"{url}/trang-thai", headers=headers).json()["lanCuoi"]["ketQua"]
+    if loai == "dia_diem":
+        assert su_kien == [] and "dinhDuong" not in ket_qua
+        return
+
+    mong_doi = {"Bánh bèo", "Bánh khoái"} if loai == "tat_ca" else {"Bánh bèo"}
+    if loai == "tat_ca":
+        assert su_kien.pop(0) == "xác minh Bánh khoái"
+    assert set(su_kien) == mong_doi and len(su_kien) == len(mong_doi)
+    assert ket_qua["dinhDuong"]["daLuu"] == (0 if loi_serper else 2 if loai == "tat_ca" else 1)
+    assert ket_qua["dinhDuong"]["loiSerper"] == int(loi_serper)
+    db_session.expire_all()
+    cac_mon = {mon.tenMon: mon for mon in db_session.scalars(select(MonAn))}
+    assert all(mon.nguonDinhDuong is None for mon in cac_mon.values() if mon.tenMon not in mong_doi)
+    for ten in ("Bánh bèo", "Bánh khoái") if loai == "tat_ca" else ("Bánh bèo",):
+        ct = client.get(f"/api/v1/mon-an/{cac_mon[ten].idMonAn}").json()
+        if loi_serper:
+            assert ct["dinhDuong"] is None and cac_mon[ten].lanTraDinhDuong is None
+        else:
+            assert ct["dinhDuong"]["nangLuongKcal"] == 130
+
+
+def _tien_trinh_cham(loai, so_mon, han, gui):
+    with gui:
+        gui.send((False, {"giaiDoan": "dinh_duong", "ketQua": {
+            "monAn": {"moi": 1}, "dinhDuong": {"daLuu": 0, "chuaTra": 1},
+        }}))
+        time.sleep(30)
+
+
+def test_luot_admin_ngat_tien_trinh_cham_va_giu_tien_do(monkeypatch):
+    monkeypatch.setattr(admin_thu_thap_service, "_chay_tien_trinh", _tien_trinh_cham)
+    monkeypatch.setattr(thu_thap_service, "_lan_cuoi", {
+        "loai": LoaiThuThap.MON_AN, "soMon": 1, "batDau": datetime.now(), "ketThuc": None,
+    })
+    han = time.monotonic() + 15  # tính cả khởi động tiến trình spawn trên Windows
+    admin_thu_thap_service.chay(LoaiThuThap.MON_AN, 1, han)
+    assert time.monotonic() < han + 0.5
+    lan_cuoi = thu_thap_service._lan_cuoi
+    assert lan_cuoi["ketThuc"] is not None
+    assert lan_cuoi["ketQua"] == {
+        "monAn": {"moi": 1}, "dinhDuong": {"daLuu": 0, "chuaTra": 1}, "hetGio": True,
+    }
 
 
 def test_ten_mon_trong_ten_quan():

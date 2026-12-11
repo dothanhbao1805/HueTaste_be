@@ -4,7 +4,7 @@ import json
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -168,6 +168,15 @@ class AnhOut(BaseModel):
     nguon: str | None = None
 
 
+class DinhDuongOut(BaseModel):
+    khoiLuongG: Literal[100] = 100
+    nangLuongKcal: float | None = None
+    damG: float | None = None
+    carbohydrateG: float | None = None
+    chatBeoG: float | None = None
+    nguon: str
+
+
 class MonAnChiTietOut(MonAnOut):
     anh: list[AnhOut] = []
     danhMuc: DanhMucOut | None = None
@@ -176,6 +185,7 @@ class MonAnChiTietOut(MonAnOut):
     cheDoAn: list[CheDoAnOut] = []
     diaDiem: list[QuanBanMonOut] = []
     daYeuThich: bool = False
+    dinhDuong: DinhDuongOut | None = None
 
 
 class DiaDiemChiTietOut(DiaDiemOut):

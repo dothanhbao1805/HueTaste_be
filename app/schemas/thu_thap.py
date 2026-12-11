@@ -2,15 +2,33 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 from app.core.constants import LoaiThuThap
 from app.schemas.mon_an import DiaDiemChiTietOut, MonAnChiTietOut
 
 
+GIOI_HAN_MON_ADMIN = {LoaiThuThap.TAT_CA: 5, LoaiThuThap.MON_AN: 10}
+
+
 class YeuCauThuThap(BaseModel):
     loai: LoaiThuThap = LoaiThuThap.TAT_CA
-    soMon: int | None = Field(default=None, ge=1, le=300)
+    soMon: int | None = Field(default=None, ge=1, le=10, validate_default=True)
+
+    @field_validator("soMon", mode="before")
+    @classmethod
+    def _bo_qua_so_mon_khi_tim_quan(cls, so_mon: Any, info: ValidationInfo) -> Any:
+        return None if info.data.get("loai") == LoaiThuThap.DIA_DIEM else so_mon
+
+    @field_validator("soMon")
+    @classmethod
+    def _gioi_han_theo_loai(cls, so_mon: int | None, info: ValidationInfo) -> int | None:
+        gioi_han = GIOI_HAN_MON_ADMIN.get(info.data.get("loai"))
+        if gioi_han is None:
+            return None
+        if so_mon is not None and so_mon > gioi_han:
+            raise ValueError(f"Lựa chọn này chỉ cho phép tối đa {gioi_han} món")
+        return gioi_han if so_mon is None else so_mon
 
 
 class LanThuThapOut(BaseModel):
@@ -18,7 +36,7 @@ class LanThuThapOut(BaseModel):
     soMon: int | None = None  # số món yêu cầu (đã áp mặc định); None khi chỉ thu thập địa điểm
     batDau: datetime
     ketThuc: datetime | None = None  # None khi đang chạy
-    giaiDoan: Literal["thu_thap", "dich"] | None = None
+    giaiDoan: Literal["thu_thap", "dinh_duong", "dich"] | None = None
     ketQua: dict[str, Any] | None = None  # kết quả từng bước và cờ lỗi như thu_thap_service.chay
 
 

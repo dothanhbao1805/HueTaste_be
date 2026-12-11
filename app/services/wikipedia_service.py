@@ -5,6 +5,8 @@ import httpx
 
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError
+from app.core.han_thu_thap import cho as cho_theo_han
+from app.core.han_thu_thap import timeout_ngoai
 
 _API = "https://vi.wikipedia.org/w/api.php"
 _KHOANG_NGHI_GIAY = 1.0
@@ -17,13 +19,13 @@ def _get(params: dict[str, Any]) -> dict[str, Any]:
     # Wikipedia yêu cầu User-Agent rõ ràng và không gọi dồn dập
     cho = _KHOANG_NGHI_GIAY - (time.monotonic() - _lan_goi_cuoi)
     if cho > 0:
-        time.sleep(cho)
+        cho_theo_han(cho)
     try:
         r = httpx.get(
             _API,
             params={**params, "format": "json", "formatversion": 2},
             headers={"User-Agent": settings.WIKI_USER_AGENT},
-            timeout=settings.HTTP_TIMEOUT_GIAY,
+            timeout=timeout_ngoai(settings.HTTP_TIMEOUT_GIAY),
         )
         r.raise_for_status()
         return r.json()

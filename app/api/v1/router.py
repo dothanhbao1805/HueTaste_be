@@ -4,6 +4,7 @@ from app.api.v1.endpoints import (
     admin_bao_cao,
     admin_scan,
     admin_danh_muc,
+    admin_du_lieu_am_thuc,
     admin_thong_ke,
     admin_thu_thap,
     admin_users,
@@ -40,6 +41,7 @@ api_router.include_router(tro_chuyen.router)
 api_router.include_router(thong_bao.router)
 api_router.include_router(admin_users.router)
 api_router.include_router(admin_danh_muc.router)
+api_router.include_router(admin_du_lieu_am_thuc.router)
 api_router.include_router(admin_bao_cao.router)
 api_router.include_router(admin_thong_ke.router)
 api_router.include_router(admin_thu_thap.router)

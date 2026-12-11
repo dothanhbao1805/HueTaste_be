@@ -53,12 +53,21 @@ def _scan(client, token):
 
 def test_scan_mon_da_co_tra_chi_tiet(client, db_session, user_token, moi_truong):
     tao_du_lieu(db_session)
+    mon = db_session.scalar(select(MonAn).where(MonAn.tenMon == "Bún bò Huế"))
+    mon.nangLuongKcal = 128
+    mon.nguonDinhDuong = "https://example.org/bun-bo-hue"
+    db_session.commit()
     moi_truong["kq"] = _kq("Bún bò Huế")
     r = _scan(client, user_token)
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["trangThai"] == "CO_TRONG_HE_THONG" and body["monAn"]["tenMon"] == "Bún bò Huế"
     assert body["monAn"]["diaDiem"][0]["diaDiem"]["tenDiaDiem"] == "Bún bò O Phượng"
+    chi_tiet = client.get(f"/api/v1/mon-an/{mon.idMonAn}").json()
+    assert chi_tiet["dinhDuong"]["nangLuongKcal"] == 128
+    assert chi_tiet["dinhDuong"]["khoiLuongG"] == 100
+    assert body["monAn"]["dinhDuong"] == chi_tiet["dinhDuong"]
+    assert client.get(f"{URL}/{body['idLichSuScan']}", headers=auth_header(user_token)).json()["monAn"]["dinhDuong"] == chi_tiet["dinhDuong"]
     assert body["duongDanAnh"].startswith("http://testserver/uploads/scan/")
     # danh sách gửi model gồm cả món unverified để không tạo trùng
     assert "Món chưa xác minh" in moi_truong["prompts"][0] and "đặc trưng" in moi_truong["prompts"][0]
@@ -70,7 +79,8 @@ def test_scan_mon_da_co_tra_chi_tiet(client, db_session, user_token, moi_truong)
 def test_scan_khop_gan_dung_khi_model_viet_lech_ten(client, db_session, user_token, moi_truong):
     tao_du_lieu(db_session)
     moi_truong["kq"] = _kq("KHAC", "Bánh bèo.")
-    assert _scan(client, user_token).json()["monAn"]["tenMon"] == "Bánh bèo"
+    mon = _scan(client, user_token).json()["monAn"]
+    assert mon["tenMon"] == "Bánh bèo" and mon["dinhDuong"] is None
 
 
 def test_scan_mon_hue_moi_tim_hieu_nen_qua_wikipedia(client, db_session, user_token, moi_truong, gia_lap, monkeypatch):

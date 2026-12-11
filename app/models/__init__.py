@@ -26,4 +26,3 @@ from app.models.so_thich_nguoi_dung import SoThichNguoiDung  # noqa: F401
 from app.models.thong_bao import ThongBao  # noqa: F401
 from app.models.tin_nhan import TinNhan  # noqa: F401
 from app.models.token_dat_lai_mat_khau import TokenDatLaiMatKhau  # noqa: F401
-from app.models.vector_noi_dung import VectorNoiDung  # noqa: F401

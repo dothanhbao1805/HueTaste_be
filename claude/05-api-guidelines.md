@@ -8,6 +8,8 @@
 - Tham số lọc/tìm kiếm đặt tên camelCase như field (`vaiTro`, `trangThai`, `q`).
 - Mã HTTP: 201 khi tạo, 400 lỗi nghiệp vụ, 401 chưa/ sai token, 403 không đủ quyền/bị khóa, 404 không thấy, 409 trùng.
 - CORS cho origin trong `CORS_ORIGINS` (.env) – thêm origin của web admin React ở đó.
+- Chi tiết món `GET /mon-an/{idMonAn}` và `monAn` của kết quả scan dùng chung `dinhDuong`. Khi có nguồn, đối tượng gồm `khoiLuongG: 100`, `nangLuongKcal`, `damG`, `carbohydrateG`, `chatBeoG` và `nguon`. Chỉ số nguồn thiếu và `dinhDuong` của món chưa có nguồn đều là `null`.
+- Lượt `POST /admin/thu-thap` tra dinh dưỡng cho món vừa thu thập đã `active` trong thời gian còn lại sau khi cào món và quán. `GET /admin/thu-thap/trang-thai` báo `giaiDoan=dinh_duong` và thống kê ở `lanCuoi.ketQua.dinhDuong`, gồm `chuaTra` nếu còn món chưa tra xong.
 
 ## Endpoint hiện có
 | Method | Path | Quyền |
@@ -27,10 +29,12 @@
 | GET | /dia-diem/noi-bat (`size` 1–20, mặc định 5): quán ACTIVE có điểm, quán có ảnh trước, xếp theo điểm có trọng số số lượt đánh giá | public |
 | GET, PUT | /users/me/so-thich `{soThich:[{idSoThich,mucDo}]}`, /users/me/che-do-an `{cheDoAn:[{idCheDoAn,ghiChu}]}` | user |
 | POST | /goi-y `{viDo,kinhDo,buaAn,nganSach,ghiChu,nguyenLieuTranh,soMon,soDiaDiem}` | user |
-| POST | /admin/thu-thap `{loai: mon_an\|dia_diem\|tat_ca, soMon}` → 202; đang có lần chạy giữ khoá (kể cả worker) → 409 `THU_THAP_DANG_CHAY`; bước thu thập và bước dịch dùng giới hạn riêng `THU_THAP_TOI_DA_PHUT` (mặc định 5 phút mỗi bước), thu thập hết giờ thì `ketQua.hetGio=true` và phần còn lại bị bỏ | admin |
+| POST | /admin/thu-thap `{loai: mon_an\|dia_diem\|tat_ca, soMon?}` → 202. `mon_an` tối đa 10 món, `tat_ca` tối đa 5, bỏ trống dùng mức tối đa. `dia_diem` bỏ qua `soMon`. Đang chạy → 409 `THU_THAP_DANG_CHAY`. Cả lượt tối đa 5 phút, gồm tra dinh dưỡng. Hết giờ trả `ketQua.hetGio=true` và giữ kết quả đã lưu | admin |
 | GET | /admin/thu-thap/trang-thai → `{dangChay, lanCuoi: {loai, soMon, batDau, ketThuc, giaiDoan, ketQua} \| null}`; `dangChay` theo `IS_FREE_LOCK` (thấy cả worker), `lanCuoi` có thống kê dịch tại ketQua.dichMonAn và chỉ nhớ trong RAM tiến trình API (mất khi restart) | admin |
 | GET | /admin/thu-thap/ket-qua → `{monAn: [{idMonAn, tenMon, hinhAnh, tenDanhMuc, trangThai, moi}], diaDiem: [{idDiaDiem, tenDiaDiem, diaChi, anhUrl, trangThai, moi}]}`: món/quán lần chạy gần nhất tạo mới (`moi=true`) hoặc cập nhật, mới trước; xem được cả lúc đang chạy; ghi nhận bằng `ContextVar` trong `chay()` (không tính món làm giàu từ scan) | admin |
 | GET | /admin/thu-thap/mon-an/{id}, /admin/thu-thap/dia-diem/{id} → chi tiết như `/mon-an/{id}`, `/dia-diem/{id}` kèm `trangThai`; xem được cả `unverified`/`hidden` (API công khai trả 404) | admin |
+| GET | /admin/mon-an (q theo tên, idDanhMucMonAn, trangThai, page, size) | admin |
+| GET | /admin/dia-diem (q theo tên hoặc địa chỉ, trangThai, page, size) | admin |
 | GET, POST | /admin/danh-muc (`soMon` kèm theo; trùng tên 409 `DANH_MUC_EXISTS`) | admin |
 | PATCH, DELETE | /admin/danh-muc/{idDanhMucMonAn} (còn món → 409 `DANH_MUC_IN_USE`) | admin |
 | GET, PUT | /users/me/nhu-cau (`?ngay=`, mặc định hôm nay) `{ngay?, buaAn, gioAn?, nganSach?, ghiChu?, nguyenLieuTranh?:[idNguyenLieu]}` upsert theo ngày+bữa (PUT ghi đè toàn bộ) | user |
