@@ -7,17 +7,19 @@ Mỗi thành phần 0..1 và sinh câu lý do -> GoiY.lyDoGiaiThich. Các hàm c
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
+from app.core.am_lich import duong_sang_am
 from app.core.chuan_hoa import chuan_hoa_ten
 from app.core.constants import BUA_AN_VAT, CHE_DO_CHAY, TEN_BUOI, Buoi, LoaiGoiY, LoaiSoThich
 from app.models.dia_diem import DiaDiem
 from app.models.mon_an import MonAn
 from app.models.mon_an_dia_diem import MonAnDiaDiem
 from app.models.nguoi_dung import NguoiDung
-from app.repositories import che_do_an_repo, dia_diem_repo, goi_y_repo, mon_an_repo, so_thich_repo
+from app.repositories import che_do_an_repo, dia_diem_repo, goi_y_repo, mon_an_repo, nhu_cau_repo, so_thich_repo
 from app.schemas.goi_y import DiaDiemGoiYOut, KetQuaGoiYOut, MonGoiYOut, NguCanhOut, YeuCauGoiY
 from app.schemas.mon_an import MonAnOut
 from app.services import ngu_canh_service
@@ -224,8 +226,25 @@ def loc_nguyen_lieu_tranh(ds: list[DuLieuMon], ids_mon_bi_loai: set[uuid.UUID]) 
     return [m for m in ds if m.mon.idMonAn not in ids_mon_bi_loai]
 
 
-def chon_top_mon(ds: list[DiemMon], so_mon: int) -> list[DiemMon]:
-    """Sắp xếp theo điểm, mỗi danh mục tối đa TOI_DA_MOI_DANH_MUC món để kết quả đa dạng."""
+def chon_top_mon(ds: list[DiemMon], so_mon: int, *, uu_tien_chay: bool = False) -> list[DiemMon]:
+    """Mùng 1 và rằm: đa dạng danh mục riêng trong từng nhóm để món mặn luôn đứng sau món chay."""
+    if not uu_tien_chay:
+        return _chon_trong_nhom(ds, so_mon)
+
+    chay, man = [], []
+    for d in ds:
+        if d.du_lieu.la_chay:
+            chay.append(d)
+        else:
+            man.append(d)
+    top = _chon_trong_nhom(chay, so_mon)
+    if len(top) < so_mon:
+        top.extend(_chon_trong_nhom(man, so_mon - len(top)))
+    return top
+
+
+def _chon_trong_nhom(ds: list[DiemMon], so_mon: int) -> list[DiemMon]:
+    """Xếp theo điểm, ưu tiên đa dạng danh mục rồi bổ sung các món còn lại nếu thiếu."""
     xep = sorted(ds, key=lambda d: (-d.tong, d.du_lieu.mon.tenMon))
     chon, du, dem = [], [], defaultdict(int)
     for d in xep:
@@ -311,8 +330,9 @@ def _nap_du_lieu_mon(db: Session, user: NguoiDung) -> list[DuLieuMon]:
 
 
 def goi_y(db: Session, user: NguoiDung, req: YeuCauGoiY, *, ngon_ngu: str = "vi") -> KetQuaGoiYOut:
-    req = ngu_canh_service.bo_sung_tu_nhu_cau(db, user, req)
-    nc_row = ngu_canh_service.tao_ngu_canh(db, user, req)
+    now = datetime.now(ngu_canh_service.TZ_VN)
+    req = ngu_canh_service.bo_sung_tu_nhu_cau(db, user, req, now)
+    nc_row = ngu_canh_service.tao_ngu_canh(db, user, req, now)
     nc = NguCanhCham(
         buoi=nc_row.buoiTrongNgay or Buoi.TRUA.value,
         bua_an=req.buaAn,
@@ -326,9 +346,11 @@ def goi_y(db: Session, user: NguoiDung, req: YeuCauGoiY, *, ngon_ngu: str = "vi"
     che_do_user = {cd.idCheDoAn for _, cd in che_do_an_repo.list_of_user(db, user.idNguoiDung)}
 
     du_lieu = loc_che_do_an(_nap_du_lieu_mon(db, user), che_do_user)
+    if nhu_cau_repo.an_chay(db, user.idNguoiDung, now.date()):
+        du_lieu = [m for m in du_lieu if m.la_chay]
     du_lieu = loc_nguyen_lieu_tranh(du_lieu, mon_an_repo.mon_chua_nguyen_lieu(db, req.nguyenLieuTranh or []))
     diem_mon = [cham_diem_mon(m, nc) for m in du_lieu]
-    top_mon = chon_top_mon(diem_mon, req.soMon)
+    top_mon = chon_top_mon(diem_mon, req.soMon, uu_tien_chay=nc.la_ngay_ram)
 
     # Quán: lấy các quán bán những món điểm cao nhất rồi chấm điểm riêng
     top_xet = sorted(diem_mon, key=lambda d: -d.tong)[:SO_MON_XET_QUAN]
@@ -390,4 +412,9 @@ def goi_y(db: Session, user: NguoiDung, req: YeuCauGoiY, *, ngon_ngu: str = "vi"
             )
         )
     db.commit()
-    return KetQuaGoiYOut(nguCanh=NguCanhOut.model_validate(nc_row), monAn=mon_out, diaDiem=quan_out)
+    context = NguCanhOut.model_validate(nc_row)
+    # Ngày thiết bị chỉ ảnh hưởng đến lịch âm. Bữa ăn và dữ liệu đã lưu vẫn dùng ngày máy chủ.
+    ngay_lich = req.ngayThietBi or now.date()
+    context.ngayAmLich = duong_sang_am(ngay_lich)[0]
+    context.ngayDuongLich = ngay_lich.isoformat()
+    return KetQuaGoiYOut(nguCanh=context, monAn=mon_out, diaDiem=quan_out)

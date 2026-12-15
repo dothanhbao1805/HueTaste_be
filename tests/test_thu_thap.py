@@ -73,6 +73,7 @@ def gia_lap(monkeypatch):
         return [serper_service.chuan_hoa_anh(a) for a in state["anh"].get(tu_khoa, [])]
 
     monkeypatch.setattr(serper_service, "tim_anh", fake_anh)
+    monkeypatch.setattr(serper_service, "tim_web", lambda q: state.get("web", []))
     monkeypatch.setattr(llm_service, "generate_json", fake_llm)
     monkeypatch.setattr(wikipedia_service, "tim_trang", fake_tim_trang)
     monkeypatch.setattr(wikipedia_service, "lay_noi_dung", fake_noi_dung)
@@ -82,6 +83,84 @@ def gia_lap(monkeypatch):
 
 def _dem(db, model):
     return db.scalar(select(func.count()).select_from(model))
+
+
+def _mon_web(db, gia_lap):
+    gia_lap["danh_sach"] = [{"tenMon": "Bánh ép", "danhMuc": "Ăn vặt"}]
+    thu_thap_service.thu_thap_mon_an(db, 1)
+    return db.scalar(select(MonAn).where(MonAn.tenChuanHoa == "banh ep"))
+
+
+def _web():
+    return [
+        {"link": "https://a.vn/1", "title": "Bánh ép", "snippet": "Món bánh đặc trưng Huế"},
+        {"link": "https://b.vn/2", "title": "Bánh ép Huế", "snippet": "Đặc sản của Huế"},
+    ]
+
+
+def test_admin_xac_minh_web(client, admin_user, user_token, db_session, gia_lap, monkeypatch):
+    from tests.test_admin import _admin_token
+
+    mon = _mon_web(db_session, gia_lap)
+    url = f"/api/v1/admin/mon-an/{mon.idMonAn}/xac-minh"
+    assert client.post(url).status_code == 401
+    assert client.post(url, headers=auth_header(user_token)).status_code == 403
+    headers = auth_header(_admin_token(client))
+    gia_lap["web"] = _web()
+    gia_lap["anh"]["Bánh ép Huế món ăn"] = [_anh("https://a/ep.jpg", "Bánh ép Huế")]
+    monkeypatch.setattr(llm_service, "generate_json", lambda *a, **kw: [0, 1])
+    r = client.post(url, headers=headers)
+    assert r.status_code == 200
+    assert r.json()["soNguonDocLap"] == 2
+    assert r.json()["trangThai"] == "active"
+    db_session.refresh(mon)
+    assert r.json()["hinhAnh"] == mon.hinhAnh == "https://a/ep.jpg"
+    assert anh_repo.dem_mon(db_session, mon.idMonAn) == 1
+    assert mon.nguonThamKhao == "https://a.vn/1"
+    assert client.post(url, headers=headers).status_code == 409
+    mon.trangThai = "hidden"
+    db_session.commit()
+    assert client.post(url, headers=headers).status_code == 409
+
+
+def test_xac_minh_thieu_nguon(db_session, gia_lap, monkeypatch):
+    mon = _mon_web(db_session, gia_lap)
+    gia_lap["web"] = _web()
+    gia_lap["web"][1]["link"] = "https://m.a.vn/2"
+    assert thu_thap_service.xac_minh_admin(db_session, mon.idMonAn).trangThai == "unverified"
+    gia_lap["web"] = _web()
+    monkeypatch.setattr(llm_service, "generate_json", lambda *a, **kw: [0, 0])
+    assert thu_thap_service.xac_minh_admin(db_session, mon.idMonAn).trangThai == "unverified"
+
+    def loi(q):
+        raise ExternalServiceError("Lỗi")
+
+    monkeypatch.setattr(serper_service, "tim_web", loi)
+    kq = thu_thap_service.xac_minh_admin(db_session, mon.idMonAn)
+    assert kq.loi == ["Google Search"] and kq.trangThai == "unverified"
+    assert gia_lap["tim_anh"] == []
+
+
+def test_admin_kiem_tra_google_ke_ca_khi_co_quan(db_session, gia_lap, monkeypatch):
+    mon = _mon_web(db_session, gia_lap)
+    gia_lap["places"]["Bánh ép Huế"] = [_place("ep", "Bánh ép Bà Đỏ")]
+    queries = []
+    monkeypatch.setattr(serper_service, "tim_web", lambda q: queries.append(q) or [])
+    kq = thu_thap_service.xac_minh_admin(db_session, mon.idMonAn)
+    assert len(queries) == 1 and "Bánh ép" in queries[0]
+    assert kq.coQuan and kq.trangThai == "active"
+    assert gia_lap["tim_anh"] == ["Bánh ép Huế món ăn"]
+    assert kq.hinhAnh is None
+
+
+def test_web_du_phong(db_session, gia_lap, monkeypatch):
+    mon = _mon_web(db_session, gia_lap)
+    gia_lap["web"] = _web()
+    monkeypatch.setattr(llm_service, "generate_json", lambda *a, **kw: [0, 1])
+    assert thu_thap_service.thu_thap_dia_diem(db_session, 2)["monXacMinh"] == 1
+    assert mon.trangThai == "active"
+    monkeypatch.setattr(serper_service, "tim_web", lambda q: pytest.fail("Không cần Search"))
+    thu_thap_service.thu_thap_dia_diem(db_session, 2)
 
 
 def test_thu_thap_mon_an_xac_minh_va_khong_trung(db_session, gia_lap):
@@ -449,6 +528,13 @@ def test_unique_db_chan_trung_khi_tra_cuu_bo_sot(db_session, gia_lap, monkeypatc
 
 def _anh(url, tieu_de, rong=800):
     return {"imageUrl": url, "thumbnailUrl": url + "?t", "title": tieu_de, "source": "site.vn", "imageWidth": rong}
+
+
+def test_anh_mon_dao_tu():
+    ten = "Chè hạt sen bọc nhãn lồng"
+    assert thu_thap_service._khop_anh_dao_tu(ten, "Cách nấu chè nhãn lồng bọc hạt sen ngon")
+    assert not thu_thap_service._khop_anh_dao_tu(ten, "Chè hạt sen long nhãn")
+    assert not thu_thap_service._khop_anh_dao_tu(ten, "Chè hạt sen bọc vải thiều")
 
 
 def test_thu_thap_nhieu_anh_cho_mon_va_quan(db_session, gia_lap):

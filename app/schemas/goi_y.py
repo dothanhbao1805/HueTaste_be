@@ -1,4 +1,5 @@
 import uuid
+from datetime import date
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -10,6 +11,7 @@ _BUA_AN_HOP_LE = {b.value for b in Buoi} | {BUA_AN_VAT}
 
 
 class YeuCauGoiY(BaseModel):
+    ngayThietBi: date | None = Field(default=None, description="Ngày trên thiết bị, chỉ dùng cho ưu tiên theo lịch âm")
     viDo: float | None = Field(default=None, ge=-90, le=90)
     kinhDo: float | None = Field(default=None, ge=-180, le=180)
     buaAn: str | None = Field(default=None, description="sang | trua | chieu | toi | khuya | an_vat")
@@ -37,6 +39,8 @@ class NguCanhOut(BaseModel):
     thoiTiet: str | None = None
     nhietDo: float | None = None
     laNgayRam: bool
+    ngayAmLich: int | None = Field(default=None, ge=1, le=30)
+    ngayDuongLich: str | None = None
     viDo: float | None = None
     kinhDo: float | None = None
 

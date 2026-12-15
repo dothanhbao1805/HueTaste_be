@@ -6,8 +6,8 @@ from fastapi import APIRouter, Depends, Query
 from app.api.deps import DbSession, require_admin
 from app.core.constants import TrangThaiNoiDung
 from app.schemas.common import Page
-from app.schemas.du_lieu_am_thuc import DiaDiemAdminOut, MonAnAdminOut
-from app.services import du_lieu_am_thuc_service
+from app.schemas.du_lieu_am_thuc import DiaDiemAdminOut, MonAnAdminOut, XacMinhMonOut
+from app.services import du_lieu_am_thuc_service, thu_thap_service
 
 router = APIRouter(prefix="/admin", tags=["Admin - Dữ liệu ẩm thực"], dependencies=[Depends(require_admin)])
 
@@ -24,6 +24,11 @@ def list_mon_an(
     return du_lieu_am_thuc_service.list_mon_an(
         db, q=q, trang_thai=trangThai, id_danh_muc=idDanhMucMonAn, page=page, size=size
     )
+
+
+@router.post("/mon-an/{id_mon}/xac-minh", response_model=XacMinhMonOut)
+def xac_minh_mon_an(id_mon: UUID, db: DbSession) -> XacMinhMonOut:
+    return thu_thap_service.xac_minh_admin(db, id_mon)
 
 
 @router.get("/dia-diem", response_model=Page[DiaDiemAdminOut])

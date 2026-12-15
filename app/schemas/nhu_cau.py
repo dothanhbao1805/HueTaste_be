@@ -8,7 +8,17 @@ from app.schemas.goi_y import _BUA_AN_HOP_LE
 from app.schemas.mon_an import NguyenLieuItemOut, _so_nguyen
 
 
+class ChonAnChay(BaseModel):
+    anChay: bool
+    ngay: date
+
+
+class AnChayHomNay(ChonAnChay):
+    theoHoSo: bool
+
+
 class CapNhatNhuCau(BaseModel):
+    anChay: bool | None = None
     ngay: date | None = Field(default=None, description="Mặc định hôm nay (giờ Việt Nam)")
     buaAn: str = Field(description="sang | trua | chieu | toi | khuya | an_vat")
     gioAn: time | None = Field(default=None, description="Giờ dự định ăn bữa này, vd 06:30")
@@ -32,6 +42,7 @@ class CapNhatNhuCau(BaseModel):
 
 
 class NhuCauOut(BaseModel):
+    anChay: bool = False
     idNhuCauTheoNgay: uuid.UUID
     ngay: date
     buaAn: str | None = None

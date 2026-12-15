@@ -12,6 +12,7 @@ from app.core.exceptions import ExternalServiceError
 from app.core.han_thu_thap import timeout_ngoai
 
 _MAPS_URL = "https://google.serper.dev/maps"
+_SEARCH_URL = "https://google.serper.dev/search"
 _IMAGES_URL = "https://google.serper.dev/images"
 _ZOOM = 14  # ~ vài km quanh tâm, đủ cho nội thành Huế
 
@@ -20,6 +21,23 @@ def _key() -> str:
     if not settings.SERPER_API_KEY:
         raise ExternalServiceError("Chưa cấu hình SERPER_API_KEY", "SERPER_NOT_CONFIGURED")
     return settings.SERPER_API_KEY
+
+
+def tim_web(tu_khoa: str) -> list[dict[str, Any]]:
+    try:
+        r = httpx.post(
+            _SEARCH_URL,
+            json={"q": tu_khoa, "gl": "vn", "hl": "vi", "num": 10},
+            headers={"X-API-KEY": _key()},
+            timeout=timeout_ngoai(settings.HTTP_TIMEOUT_GIAY),
+        )
+        r.raise_for_status()
+        data = r.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise ExternalServiceError("Không truy vấn được Google Search") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("organic"), list):
+        raise ExternalServiceError("Phản hồi Google Search không hợp lệ")
+    return [item for item in data["organic"][:10] if isinstance(item, dict)]
 
 
 def tim_quan(tu_khoa: str, vi_do: float, kinh_do: float, so_ket_qua: int = 10) -> list[dict[str, Any]]:

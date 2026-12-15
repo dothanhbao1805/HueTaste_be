@@ -5,7 +5,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.nhu_cau_theo_ngay import NhuCauTheoNgay
+from app.models.nhu_cau_theo_ngay import AnChayTheoNgay, NhuCauTheoNgay
 
 
 def ghep_ids(ids: list[uuid.UUID] | None) -> str | None:
@@ -52,4 +52,17 @@ def list_theo_ngay(db: Session, id_nguoi_dung: uuid.UUID, ngay: date) -> list[Nh
 
 def delete(db: Session, nc: NhuCauTheoNgay) -> None:
     db.delete(nc)
+    db.flush()
+
+
+def an_chay(db: Session, user_id: uuid.UUID, ngay: date) -> bool:
+    return db.get(AnChayTheoNgay, (user_id, ngay)) is not None
+
+
+def dat_an_chay(db: Session, user_id: uuid.UUID, ngay: date, bat: bool) -> None:
+    row = db.get(AnChayTheoNgay, (user_id, ngay))
+    if bat and row is None:
+        db.add(AnChayTheoNgay(idNguoiDung=user_id, ngay=ngay))
+    elif not bat and row is not None:
+        db.delete(row)
     db.flush()

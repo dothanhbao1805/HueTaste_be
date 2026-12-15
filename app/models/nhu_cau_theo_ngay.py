@@ -32,3 +32,14 @@ class NhuCauTheoNgay(Base):
     ngayCapNhat: Mapped[datetime] = mapped_column(
         TIMESTAMP, nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
+
+class AnChayTheoNgay(Base):
+    """Một dòng khi người dùng bật ăn chay cho ngày này, kể cả khi chưa đặt bữa."""
+
+    __tablename__ = "AnChayTheoNgay"
+
+    idNguoiDung: Mapped[uuid.UUID] = mapped_column(
+        UUIDChar36, ForeignKey("NguoiDung.idNguoiDung", ondelete="CASCADE", onupdate="CASCADE"), primary_key=True
+    )
+    ngay: Mapped[date] = mapped_column(Date, primary_key=True)

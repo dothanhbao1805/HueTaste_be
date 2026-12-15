@@ -7,7 +7,7 @@ from app.api.deps import CurrentUser, DbSession
 from app.schemas.common import Message
 from app.schemas.mon_an import CapNhatCheDoAn, CapNhatSoThich, CheDoAnNguoiDungOut, SoThichNguoiDungOut
 from app.schemas.nguoi_dung import CapNhatThongTin, DoiMatKhau, NguoiDungOut
-from app.schemas.nhu_cau import CapNhatNhuCau, NhuCauOut
+from app.schemas.nhu_cau import AnChayHomNay, CapNhatNhuCau, ChonAnChay, NhuCauOut
 from app.services import nguoi_dung_service, nhu_cau_service, so_thich_service
 
 router = APIRouter(prefix="/users", tags=["Users"])
@@ -51,6 +51,16 @@ def get_my_che_do_an(user: CurrentUser, db: DbSession):
 @router.put("/me/che-do-an", response_model=list[CheDoAnNguoiDungOut])
 def set_my_che_do_an(body: CapNhatCheDoAn, user: CurrentUser, db: DbSession):
     return so_thich_service.set_che_do_an_cua_toi(db, user, body.cheDoAn)
+
+
+@router.get("/me/nhu-cau/an-chay", response_model=AnChayHomNay)
+def get_an_chay(user: CurrentUser, db: DbSession):
+    return nhu_cau_service.che_do_hom_nay(db, user)
+
+
+@router.put("/me/nhu-cau/an-chay", response_model=AnChayHomNay)
+def set_an_chay(body: ChonAnChay, user: CurrentUser, db: DbSession):
+    return nhu_cau_service.che_do_hom_nay(db, user, body)
 
 
 @router.get("/me/nhu-cau", response_model=list[NhuCauOut])

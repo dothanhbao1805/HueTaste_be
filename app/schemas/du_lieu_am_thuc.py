@@ -13,6 +13,24 @@ class MonAnAdminOut(BaseModel):
     trangThai: TrangThaiNoiDung
 
 
+class NguonWeb(BaseModel):
+    tieuDe: str
+    url: str
+    trichDan: str
+    phuHop: bool = False
+
+
+class XacMinhMonOut(BaseModel):
+    tenMon: str
+    trangThai: TrangThaiNoiDung
+    hinhAnh: str | None = None
+    wikipedia: str | None = None
+    coQuan: bool = False
+    nguonWeb: list[NguonWeb] = []
+    soNguonDocLap: int = 0
+    loi: list[str] = []
+
+
 class DiaDiemAdminOut(BaseModel):
     idDiaDiem: UUID
     tenDiaDiem: str

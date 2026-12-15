@@ -87,5 +87,5 @@ def tao_ngu_canh(db: Session, user: NguoiDung, req: YeuCauGoiY, now: datetime | 
         nhietDo=Decimal(str(round(thoi_tiet["nhietDo"], 2))) if thoi_tiet else None,
         thoiTiet=thoi_tiet["thoiTiet"] if thoi_tiet else None,
         buoiTrongNgay=buoi,
-        laNgayRam=la_ngay_ram(now.date()),
+        laNgayRam=la_ngay_ram(req.ngayThietBi or now.date()),
     )
