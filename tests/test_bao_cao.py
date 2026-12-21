@@ -1,5 +1,6 @@
 import asyncio
 import uuid
+from datetime import datetime
 
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import select
@@ -7,6 +8,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.core import security
 from app.models import DiaDiem, MonAnDiaDiem
+from app.models.bao_cao import BaoCao
 from app.repositories import bao_cao_repo, su_kien_admin_repo
 from app.services import serper_service, su_kien_admin_service, thu_thap_service
 from tests.conftest import auth_header
@@ -179,3 +181,55 @@ def test_su_kien_bao_cao_va_ket_noi_lai(client, db_session, user_token, admin_us
             await luong.aclose()
 
     asyncio.run(doc_su_kien())
+
+
+def test_canh_bao_va_bo_qua(client, db_session, user_token, admin_user):
+    d = tao_du_lieu(db_session)
+    admin = auth_header(security.create_access_token(admin_user.idNguoiDung))
+    user = auth_header(user_token)
+    first = _gui(client, user, d).json()
+    assert "soNguoiBaoCao" not in first
+    url = f"{URL_ADMIN}/{first['idBaoCao']}"
+    for i in range(2, 7):
+        token = client.post("/api/v1/auth/register", json={
+            "email": f"u{i}@test.com", "matKhau": "password123", "hoTen": f"User {i}",
+        }).json()["accessToken"]
+        last = _gui(client, auth_header(token), d, mon=()).json()
+        detail = client.get(url, headers=admin).json()
+        assert detail["soNguoiBaoCao"] == i
+        assert detail["canXemXet"] == (i >= 5)
+        assert detail["nguongCanhBao"] == 5
+    events = su_kien_admin_repo.doc_sau(db_session, 0)
+    assert [e.loai for e in events] == ["bao_cao_moi"] * 4 + ["bao_cao_dat_nguong", "bao_cao_moi"]
+    assert _gui(client, user, d, idDiaDiem=str(d["xa"].idDiaDiem)).status_code == 201
+    # Cố định thời gian để kiểm tra chuông lấy bài mới nhất, kể cả khi quán chưa đạt ngưỡng.
+    xa = db_session.scalar(select(BaoCao).where(BaoCao.idDiaDiem == d["xa"].idDiaDiem))
+    xa.ngayTao = datetime(2099, 1, 1)
+    db_session.commit()
+    latest = client.get(URL_ADMIN + "?trangThai=CHO_XU_LY&size=1&uuTienCanXemXet=false", headers=admin).json()
+    assert latest["items"][0]["idBaoCao"] == str(xa.idBaoCao)
+    page = client.get(URL_ADMIN + "?trangThai=CHO_XU_LY&size=1", headers=admin).json()
+    assert page["total"] == 7 and page["items"][0]["soNguoiBaoCao"] == 6
+    groups = URL_ADMIN + "/can-xem-xet"
+    assert client.get(groups + "?q=Phượng", headers=admin).json()["items"][0]["soNguoiBaoCao"] == 6
+    assert client.get(groups + "?q=Bánh", headers=admin).json()["total"] == 0
+    assert client.get(URL_ADMIN + "?q=Bánh", headers=admin).json()["total"] == 1
+    assert client.get(URL_ADMIN, params={"idDiaDiem": str(d["gan"].idDiaDiem)}, headers=admin).json()["total"] == 6
+    assert client.post(url + "/bo-qua", json={}, headers=user).status_code == 403
+    assert client.post(url + "/bo-qua", json={"anQuan": True}, headers=admin).status_code == 422
+    assert client.post(f"{URL_ADMIN}/{last['idBaoCao']}/xu-ly", json={}, headers=admin).status_code == 200
+    assert client.get(URL_ADMIN + "/thong-ke", headers=admin).json() == {
+        "soChoXuLy": 6, "soQuanCanXemXet": 1, "soDaXuLy": 1,
+    }
+    result = client.post(url + "/bo-qua", json={"ketQuaXuLy": "Thiếu thông tin"}, headers=admin).json()
+    assert result["trangThai"] == "BO_QUA" and result["xuLyLuc"]
+    assert result["chiTiet"][0]["ketQuaXuLy"] == "BO_QUA"
+    assert result["soNguoiBaoCao"] == 4 and not result["canXemXet"]
+    assert result["diaDiem"]["trangThai"] == "active" and _id_link(db_session, d["banh_beo"], d["gan"])
+    assert client.get(groups, headers=admin).json()["total"] == 0
+    assert client.get(URL_ADMIN + "?trangThai=BO_QUA", headers=admin).json()["items"][0]["ketQuaXuLy"] == "Thiếu thông tin"
+    assert su_kien_admin_repo.doc_sau(db_session, 8)[0].loai == "bao_cao_bo_qua"
+    for action in ("xu-ly", "bo-qua"):
+        assert client.post(f"{url}/{action}", json={}, headers=admin).status_code == 409
+    assert _gui(client, user, d).status_code == 201
+    assert su_kien_admin_repo.doc_sau(db_session, 9)[0].loai == "bao_cao_dat_nguong"

@@ -55,6 +55,27 @@ class BaoCaoOut(BaseModel):
     chiTiet: list[ChiTietBaoCaoOut] = []
 
 
+class BaoCaoAdminOut(BaoCaoOut):
+    soNguoiBaoCao: int
+    canXemXet: bool
+    nguongCanhBao: int
+
+
+class QuanCanXemXetOut(DiaDiemBaoCaoOut):
+    soNguoiBaoCao: int
+    moiNhat: datetime
+
+
+class ThongKeBaoCaoOut(BaseModel):
+    soChoXuLy: int
+    soQuanCanXemXet: int
+    soDaXuLy: int
+
+
+class BoQuaBaoCao(BaseModel, extra="forbid"):
+    ketQuaXuLy: str | None = Field(default=None, max_length=2000)
+
+
 class KetQuaMonIn(BaseModel):
     idChiTietBaoCao: uuid.UUID
     ketQua: Literal[KetQuaChiTietBaoCao.VI_PHAM, KetQuaChiTietBaoCao.KHONG_VI_PHAM]

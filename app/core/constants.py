@@ -78,8 +78,12 @@ CHE_DO_CHAY = "Ăn chay"
 CHE_DO_AN = (CHE_DO_CHAY, "Ít dầu mỡ", "Ít đường", "Không hải sản")
 
 
+NGUONG_CAN_XEM_XET = 5
+
+
 class TrangThaiBaoCao(StrEnum):
     CHO_XU_LY = "CHO_XU_LY"
+    BO_QUA = "BO_QUA"
     DA_XU_LY = "DA_XU_LY"
 
 
@@ -87,6 +91,7 @@ class KetQuaChiTietBaoCao(StrEnum):
     """ChiTietBaoCao.ketQuaXuLy theo tài liệu. VI_PHAM: gỡ món khỏi quán bị báo cáo."""
 
     CHO_XU_LY = "CHO_XU_LY"
+    BO_QUA = "BO_QUA"
     VI_PHAM = "VI_PHAM"
     KHONG_VI_PHAM = "KHONG_VI_PHAM"
 
