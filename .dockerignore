@@ -1,0 +1,14 @@
+**
+!requirements.txt
+!alembic.ini
+!alembic/
+!alembic/**
+!app/
+!app/**
+!scripts/
+!scripts/**
+**/__pycache__
+**/*.pyc
+**/.env*
+**/*.sql
+**/*.pem

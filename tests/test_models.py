@@ -7,9 +7,10 @@ from app.db.base import Base
 from app.models import DanhMucMonAn, DiaDiem, MonAn, MonAnDiaDiem, NguoiDung, SoThich, SoThichNguoiDung
 
 
-def test_du_29_bang():
-    # 27 bảng hiện có và hai bảng sự kiện admin (migration 0015).
-    assert len(Base.metadata.tables) == 29
+def test_du_30_bang():
+    # Migration 0016 bổ sung lịch ăn chay theo ngày.
+    assert len(Base.metadata.tables) == 30
+    assert "AnChayTheoNgay" in Base.metadata.tables
     assert {"CuocTroChuyen", "TinNhan", "MocSuKienAdmin", "SuKienAdmin"} <= Base.metadata.tables.keys()
     assert "VectorNoiDung" not in Base.metadata.tables
 

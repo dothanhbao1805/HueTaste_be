@@ -1,0 +1,10 @@
+{$SITE_ADDRESS} {
+    encode gzip
+    @backend path /api /api/* /uploads /uploads/* /health
+    handle @backend {
+        reverse_proxy api:8000
+    }
+    handle {
+        reverse_proxy web:80
+    }
+}

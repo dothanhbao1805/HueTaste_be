@@ -1,0 +1,84 @@
+name: huetaste
+
+x-runtime: &runtime
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  db:
+    <<: *runtime
+    image: mysql:8.4
+    command:
+      - --innodb-buffer-pool-size=256M
+      - --max-connections=50
+      - --character-set-server=utf8mb4
+      # Match MySQL on Windows when a dump contains lowercase table names.
+      - --lower-case-table-names=1
+    environment:
+      MYSQL_DATABASE: huetaste
+      MYSQL_USER: huetaste
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Missing DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Missing DB_ROOT_PASSWORD}
+      TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", 'MYSQL_PWD="$$MYSQL_PASSWORD" mysql -h 127.0.0.1 -u huetaste -D huetaste -e "SELECT 1"']
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 45s
+
+  api:
+    <<: *runtime
+    build: .
+    env_file:
+      - ../../shared/api.env
+    environment:
+      DATABASE_URL: mysql+pymysql://huetaste:${DB_PASSWORD:?Missing DB_PASSWORD}@db:3306/huetaste?charset=utf8mb4
+      SECRET_KEY: ${JWT_SECRET:?Missing JWT_SECRET}
+      DEBUG: "false"
+      UPLOAD_DIR: /app/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 15s
+      timeout: 6s
+      retries: 5
+      start_period: 20s
+
+  web:
+    <<: *runtime
+    build: ../fe
+
+  caddy:
+    <<: *runtime
+    image: caddy:2-alpine
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_started
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "${HTTP_BIND:-127.0.0.1:8080}:80"
+      - "${HTTPS_BIND:-127.0.0.1:8443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  mysql_data:
+  uploads:
+  caddy_data:
+  caddy_config:
