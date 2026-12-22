@@ -1,5 +1,8 @@
 # Triển khai HueTaste lần đầu
 
+**Đã có VPS chạy ổn định?** Xem [CI/CD](#cicd) ở cuối trang. Chỉ dùng
+các bước 1–5 khi dựng máy mới. Không import lại database đang sử dụng.
+
 VPS Ubuntu có Docker Compose, tài khoản deploy dùng sudo. Hai repo ở
 `/srv/huetaste/app/be` và `/srv/huetaste/app/fe`. Dữ liệu MySQL, ảnh upload
 và chứng chỉ Caddy nằm trong Docker volumes. Máy chủ chỉ chạy API, web,
@@ -123,3 +126,67 @@ Sao lưu DB và uploads trước khi cập nhật. Sau khi đồng bộ hai repo
 `bash deploy.sh prepare` rồi `bash deploy.sh start`. Kiểm tra migration
 trước khi chạy start vì lệnh áp dụng toàn bộ migration còn thiếu.
 Không chạy `down -v` vì sẽ xóa cả dữ liệu và chứng chỉ.
+
+## CI/CD
+
+### Kích hoạt một lần trên VPS hiện tại
+
+Trên laptop Windows đã có GitHub CLI đăng nhập, SSH alias `huetaste` và
+quyền sudo của deploy, mở PowerShell tại thư mục backend.
+
+```powershell
+.\deploy\activate.ps1
+```
+
+Script dùng hai public key trong `.ci-bootstrap` để cài quyền truy cập vào
+VPS. Nếu thiếu khóa, script gọi Python trong .venv và GitHub CLI để tạo cặp
+khóa mới cho repo tương ứng. Giữ thư mục này ngoài Git. Khóa riêng của CI
+được gửi đến GitHub Actions Secrets qua stdin. Mỗi repo dùng VPS_HOST,
+VPS_KNOWN_HOSTS và VPS_SSH_KEY riêng. Tài khoản huetaste-ci chỉ được gọi
+lệnh cố định của repo qua SSH. Không dùng khóa đăng nhập cá nhân cho CI.
+
+Trong lúc kích hoạt, VPS cập nhật mã hạ tầng bằng git pull --ff-only, chụp
+lại hai image đang chạy dưới tag bootstrap, kiểm tra HTTPS, sao lưu MySQL
+và uploads, rồi cài cron. Sau đó PowerShell đặt biến Actions VPS_READY=true
+và kích hoạt workflow từng repo. Kiểm tra job production trong cả hai trang
+[backend](https://github.com/dothanhbao1805/HueTaste_be/actions) và
+[frontend](https://github.com/dothanhbao1805/HueTaste_fe/actions).
+Nếu production bị skipped, kiểm tra biến VPS_READY và nhánh master.
+
+### Phát hành
+
+- Pull request vào master chạy kiểm thử và build thử. Push lên master chạy
+  test, xuất bản image GHCR theo SHA rồi chuyển digest sang VPS qua SSH.
+  Thay đổi chỉ gồm Markdown hoặc DOCX không kích hoạt workflow.
+- Runner dùng GITHUB_TOKEN tạm thời để pull image. VPS dùng chung một khóa
+  đồng bộ cho hai repo. Mỗi lần chỉ tạo lại container api hoặc web liên quan.
+  Có thể gián đoạn vài giây. Duy trì API tương thích với các client cũ khi
+  cập nhật cả hai repo. Đưa backend tương thích lên trước frontend.
+- File shared/versions.env lưu image đang chạy. Không sửa tay hoặc xóa.
+  Xem trạng thái bằng `bash deploy.sh dc ps` và
+  `sudo tail -n 30 /srv/huetaste/logs/deploy.log`.
+- CD chỉ cập nhật image. Thay đổi Caddyfile, Compose, script vận hành hoặc
+  cấu hình máy chủ cần được rà soát và áp dụng riêng. Không chạy prepare
+  sau khi đã kích hoạt CI/CD. Các bản checkout trên VPS không tự pull
+  mỗi lần deploy. Secret ứng dụng vẫn đặt ở shared/api.env và compose.env.
+- Để tạm dừng phát hành, đổi biến Actions VPS_READY thành false trong cả
+  hai repo và đợi các lượt đang chạy hoàn tất. Đặt lại true rồi dùng Run
+  workflow với deploy để phát hành master. Nếu bị báo stale, tạo lượt mới.
+
+### Khôi phục
+
+Trong repo cần khôi phục, chọn **Actions → HueTaste api CI-CD** hoặc
+**HueTaste web CI-CD → Run workflow**. Chọn master và operation rollback.
+Để trống rollback_sha để quay về bản ngay trước hoặc điền SHA đủ 40 ký tự
+của bản đã deploy thành công. Có thể chọn bootstrap cho bản trước CI/CD.
+
+Nếu kiểm tra HTTPS thất bại, VPS thử chạy lại image cũ khi schema còn
+tương thích. Nếu migration thất bại hoặc schema đã đổi, hệ thống dừng
+để tránh ghi đè dữ liệu. MySQL có thể đã áp dụng một phần DDL. Kiểm tra
+schema thực tế, log và backup trước khi sửa. Ưu tiên migration bổ sung,
+tránh xóa cột mà phiên bản đang chạy còn sử dụng.
+
+Lịch 02:00 theo giờ VPS tạo bản sao nén trong /srv/huetaste/backups/mysql
+và /srv/huetaste/backups/uploads. MySQL cũng được sao lưu ngay trước khi
+áp dụng migration mới. Giữ 7 ngày trên cùng VPS. Kiểm tra log cron trong
+/srv/huetaste/logs/backup.log và lưu thêm bản ngoài máy trước buổi demo.
