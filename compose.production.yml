@@ -35,6 +35,7 @@ services:
 
   api:
     <<: *runtime
+    image: ${API_IMAGE:-huetaste-api:latest}
     build: .
     env_file:
       - ../../shared/api.env
@@ -57,6 +58,7 @@ services:
 
   web:
     <<: *runtime
+    image: ${WEB_IMAGE:-huetaste-web:latest}
     build: ../fe
 
   caddy:

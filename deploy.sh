@@ -5,11 +5,16 @@ shared="$(cd ../.. && pwd)/shared"
 umask 077
 
 dc() {
-    sudo docker compose --env-file "$shared/compose.env" -f compose.production.yml "$@"
+    local env_files=(--env-file "$shared/compose.env")
+    if [[ -f "$shared/versions.env" ]]; then
+        env_files+=(--env-file "$shared/versions.env")
+    fi
+    sudo docker compose "${env_files[@]}" -f compose.production.yml "$@"
 }
 
 case "${1:-}" in
     prepare)
+        [[ ! -f "$shared/versions.env" ]] || { echo "CI/CD active. Build with GitHub Actions."; exit 1; }
         test -f ../fe/Dockerfile || { echo "Missing ../fe/Dockerfile"; exit 1; }
         mkdir -p "$shared"
         if [[ ! -e "$shared/compose.env" ]]; then

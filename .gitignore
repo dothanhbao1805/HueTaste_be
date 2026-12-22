@@ -9,3 +9,4 @@ __pycache__/
 .vscode/
 uploads/
 .mcp.json
+.ci-bootstrap/
