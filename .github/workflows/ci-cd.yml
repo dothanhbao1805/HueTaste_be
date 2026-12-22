@@ -1,0 +1,115 @@
+name: HueTaste api CI-CD
+on:
+  pull_request:
+    branches: [master]
+    paths-ignore: ['**/*.md', '**/*.docx']
+  push:
+    branches: [master]
+    paths-ignore: ['**/*.md', '**/*.docx']
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [deploy, rollback]
+        default: deploy
+        required: true
+      rollback_sha:
+        description: 'Rollback only: previously deployed full SHA, blank for previous'
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/dothanhbao1805/huetaste-be
+
+jobs:
+  test:
+    if: inputs.operation != 'rollback'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only
+          MYSQL_DATABASE: huetaste
+          MYSQL_USER: huetaste
+          MYSQL_PASSWORD: ci-test
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysql -h127.0.0.1 -uhuetaste -pci-test -e 'SELECT 1'"
+          --health-interval=5s --health-timeout=5s --health-retries=25
+    env:
+      DATABASE_URL: mysql+pymysql://huetaste:ci-test@127.0.0.1:3306/huetaste?charset=utf8mb4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q
+      - run: python -m alembic upgrade head
+      - run: python -m alembic current
+      - name: Validate Docker build on PR
+        if: github.event_name == 'pull_request'
+        run: docker build -t huetaste-check .
+
+  publish:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: docker build -t "$IMAGE:sha-$GITHUB_SHA" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+      - id: push
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:sha-$GITHUB_SHA"
+          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:sha-$GITHUB_SHA")
+          digest=${ref##*@}
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  production:
+    needs: publish
+    if: >-
+      always() && !cancelled() && github.ref == 'refs/heads/master'
+      && github.event_name != 'pull_request' && vars.VPS_READY == 'true'
+      && (needs.publish.result == 'success' || inputs.operation == 'rollback')
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    permissions:
+      packages: read
+    steps:
+      - name: Apply release or rollback
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          HOST: ${{ secrets.VPS_HOST }}
+          TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          TARGET: ${{ inputs.rollback_sha }}
+          OPERATION: ${{ inputs.operation || 'deploy' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/hosts"
+          jq -cn 'env | {operation:.OPERATION,sha:.GITHUB_SHA,digest:.DIGEST,target:.TARGET,run:.GITHUB_RUN_ID,actor:.GITHUB_ACTOR,token:.TOKEN}' |
+            ssh -T -i "$RUNNER_TEMP/key" -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=20 \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/hosts" "huetaste-ci@$HOST" release
