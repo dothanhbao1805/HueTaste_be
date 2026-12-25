@@ -46,9 +46,11 @@ def chay(
     *,
     ids_mon: Collection[uuid.UUID] | None = None,
     han_chot: float | None = None,
+    bao_tien_do: Callable[[int, int], None] | None = None,
 ) -> dict[str, int]:
     """Dịch các món được chỉ định hoặc toàn bộ danh sách chờ. Không giữ giao dịch khi gọi Gemini."""
     da_dich = 0
+    loi = 0
     sau_id = None
     while han_chot is None or time.monotonic() < han_chot:
         with session_factory() as db:
@@ -61,6 +63,8 @@ def chay(
             ket_qua = llm_service.generate_json(_prompt(lo), _SCHEMA, temperature=0, thu_tu="gemini")
         except ExternalServiceError as e:
             logger.warning("Tạm dừng dịch món ăn: %s", e.code)
+            if bao_tien_do:
+                bao_tien_do(da_dich, loi + len(lo))
             break
 
         theo_id = {
@@ -74,8 +78,10 @@ def chay(
                 ten_en = item.get("tenHienThiEn")
                 mo_ta_en = item.get("moTaEn")
                 if not isinstance(ten_en, str) or not 1 <= len(ten_en.strip()) <= 255:
+                    loi += 1
                     continue
                 if mo_ta and (not isinstance(mo_ta_en, str) or not mo_ta_en.strip()):
+                    loi += 1
                     continue
 
                 mon = mon_an_repo.get_de_luu_ban_dich(db, id_mon)
@@ -89,6 +95,8 @@ def chay(
                 mon.tenHienThiEn = ten_en.strip()
                 mon.moTaEn = mo_ta_en.strip() if mo_ta else None
                 da_dich += 1
+        if bao_tien_do:
+            bao_tien_do(da_dich, loi)
 
     with session_factory() as db:
         return {"da_dich": da_dich, "chua_dich": mon_an_repo.dem_mon_cho_dich(db, ids_mon)}

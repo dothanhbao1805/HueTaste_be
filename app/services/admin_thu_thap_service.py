@@ -34,7 +34,8 @@ def _chay_tien_trinh(loai: LoaiThuThap, so_mon: int | None, han_chot: float, gui
     with gui:
         ket_qua = thu_thap_service.chay(
             loai, so_mon, han_chot_tuyet_doi=han_chot,
-            tra_dinh_duong_mon_moi=True, bao_trang_thai=lambda du_lieu: gui.send((False, du_lieu)),
+            tra_dinh_duong_mon_moi=True, dich_sau_thu_thap=False,
+            bao_trang_thai=lambda du_lieu: gui.send((False, du_lieu)),
         )
         if ket_qua is None:
             gui.send((True, {"ketQua": {"loi": "Đang có tiến trình thu thập khác chạy"}}))
@@ -85,4 +86,11 @@ def chay(loai: LoaiThuThap, so_mon: int | None, han_chot: float) -> None:
                 ket_qua["loi"] = loi
             else:
                 ket_qua["hetGio"] = True
-        thu_thap_service._lan_cuoi = {**lan, "giaiDoan": None, "ketThuc": datetime.now(), "ketQua": ket_qua}
+        # Dịch ở tác vụ nền cha, sau khi tiến trình cào đã dừng và trả khoá MySQL.
+        # Nếu bị ngắt, chỉ dùng ID từ các lô đã commit và gửi qua pipe.
+        lan.update(ketQua=ket_qua, ketThuc=None)
+        thu_thap_service._lan_cuoi = lan
+        try:
+            thu_thap_service.dich_cua_luot(lan)
+        finally:
+            lan.update(giaiDoan=None, ketThuc=datetime.now())

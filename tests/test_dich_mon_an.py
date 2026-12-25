@@ -1,4 +1,8 @@
 import json
+import time
+from contextlib import nullcontext
+from datetime import datetime
+from unittest.mock import Mock
 
 import pytest
 
@@ -7,7 +11,7 @@ from sqlalchemy.orm import sessionmaker
 from app.core.constants import LoaiThuThap
 from app.core.exceptions import ExternalServiceError
 from app.models.mon_an import MonAn
-from app.services import dich_mon_an_service, llm_service, thu_thap_service
+from app.services import admin_thu_thap_service, dich_mon_an_service, llm_service, thu_thap_service
 from tests.conftest import auth_header
 from tests.du_lieu_mau import tao_du_lieu
 
@@ -121,14 +125,14 @@ def test_admin_dich_mon_ngay_trong_luot_thu_thap(db_session, monkeypatch, loai, 
     monkeypatch.setattr(thu_thap_service, "_lan_cuoi", None)
     monkeypatch.setattr(llm_service, "generate_json", dich_gia)
 
-    kq = thu_thap_service.chay(loai, session_factory=sessions, dich_sau_thu_thap=True)
+    kq = thu_thap_service.chay(loai, session_factory=sessions)
 
     with sessions() as db:
         trang_thai = thu_thap_service.trang_thai(db)
         assert not trang_thai.dangChay and trang_thai.lanCuoi.giaiDoan is None
         assert trang_thai.lanCuoi.ketQua == kq
         assert db.get(MonAn, id_mon).tenHienThiEn == "Hue dish"
-    assert kq["dichMonAn"] == {"daDich": 1, "chuaDich": 0}
+    assert kq["dichMonAn"] == {"canDich": 1, "daDich": 1, "chuaDich": 0, "loiDich": 0}
 
 
 def test_luot_admin_khong_co_mon_can_dich(db_session, monkeypatch):
@@ -140,8 +144,8 @@ def test_luot_admin_khong_co_mon_can_dich(db_session, monkeypatch):
         pytest.fail("Không gọi Gemini khi lượt thu thập không có món nào")
 
     monkeypatch.setattr(llm_service, "generate_json", khong_duoc_goi)
-    kq = thu_thap_service.chay(LoaiThuThap.DIA_DIEM, session_factory=sessions, dich_sau_thu_thap=True)
-    assert kq["dichMonAn"] == {"daDich": 0, "chuaDich": 0}
+    kq = thu_thap_service.chay(LoaiThuThap.DIA_DIEM, session_factory=sessions)
+    assert "dichMonAn" not in kq
 
 
 def test_loi_gemini_dem_ca_mon_chua_den_luot(db_session, monkeypatch):
@@ -159,4 +163,48 @@ def test_loi_gemini_dem_ca_mon_chua_den_luot(db_session, monkeypatch):
         return [{"id": doi_tuong["id"], "tenHienThiEn": "Hue dish", "moTaEn": ""}]
 
     monkeypatch.setattr(llm_service, "generate_json", dich_gia)
-    assert dich_mon_an_service.chay(sessions, ids_mon=ids_mon) == {"da_dich": 1, "chua_dich": 2}
+    tien_do = []
+    so = thu_thap_service.dich_ngay(ids_mon, sessions, tien_do.append)
+    assert so["daDich"] == 1 and so["chuaDich"] == 2
+    assert tien_do[0]["chuaDich"] == 3
+    assert tien_do[1]["daDich"] == 1
+    assert tien_do[-1]["loiDich"] == 1
+
+
+def test_khong_dich_trung_khi_worker_giu_khoa(db_session, monkeypatch):
+    ids = (tao_du_lieu(db_session)["bun_bo"].idMonAn,)
+    khoa = Mock(return_value=nullcontext(False))
+    monkeypatch.setattr(thu_thap_service, "khoa_thu_thap", khoa)
+    gemini = Mock()
+    monkeypatch.setattr(llm_service, "generate_json", gemini)
+    so = thu_thap_service.dich_ngay(ids, sessionmaker(bind=db_session.get_bind()))
+    assert khoa.call_args.args[1] == "huetaste_dich_mon_an"
+    assert so["dangBan"] and so["chuaDich"] == 1
+    gemini.assert_not_called()
+
+
+@pytest.mark.parametrize("xong", [True, False])
+def test_admin_dich_sau_khi_dong_tien_trinh_cao(db_session, monkeypatch, xong):
+    id_mon = tao_du_lieu(db_session)["bun_bo"].idMonAn
+    ctx, nhan, gui = Mock(), Mock(), Mock()
+    ctx.Pipe.return_value = nhan, gui
+    ctx.Process.return_value.is_alive.return_value = False
+    nhan.poll.side_effect = [True, False]
+    nhan.recv.return_value = xong, {"ghi": {"monAn": {id_mon: True}}, "ketQua": {"monMoi": 1}}
+    monkeypatch.setattr(admin_thu_thap_service.multiprocessing, "get_context", lambda _: ctx)
+    monkeypatch.setattr(thu_thap_service, "_lan_cuoi", {"batDau": datetime.now()})
+
+    def dich(ids, sessions, bao):
+        nhan.close.assert_called_once()
+        assert ids == (id_mon,)
+        lan = thu_thap_service._lan_cuoi
+        assert lan["giaiDoan"] == "dich" and lan["ketThuc"] is None
+        bao({"canDich": 1})
+        assert lan["ketQua"]["dichMonAn"]["canDich"] == 1
+        return {"daDich": 1}
+
+    monkeypatch.setattr(thu_thap_service, "dich_ngay", dich)
+    admin_thu_thap_service.chay(LoaiThuThap.MON_AN, 1, time.monotonic() + 60)
+    lan = thu_thap_service._lan_cuoi
+    assert lan["ketThuc"] and lan["ketQua"]["dichMonAn"]["daDich"] == 1
+    assert bool(lan["ketQua"].get("hetGio")) != xong

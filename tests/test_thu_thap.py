@@ -13,7 +13,7 @@ from app.core.exceptions import ExternalServiceError
 from app.models import CheDoAn, DiaDiem, MonAn, MonAnDiaDiem, MonAnSoThich, NguyenLieu, SoThich
 from app.repositories import anh_repo, mon_an_repo
 from app.services import (
-    admin_thu_thap_service, dich_mon_an_service, gemini_service, kiem_tra_anh_service, llm_service,
+    admin_thu_thap_service, gemini_service, kiem_tra_anh_service, llm_service,
     serper_service, thu_thap_service, wikipedia_service,
 )
 from tests.conftest import auth_header
@@ -58,6 +58,9 @@ def gia_lap(monkeypatch):
     monkeypatch.setattr(thu_thap_service.bang_chung_quan, "tim", fake_bang_chung)
 
     def fake_llm(prompt, schema, **kw):
+        if "tenHienThiEn" in schema["items"]["properties"]:
+            return [{"id": m["id"], "tenHienThiEn": "Translated dish", "moTaEn": "English description"}
+                    for m in json.loads(prompt.split("\n", 1)[1])]
         state["prompts"].append(prompt)
         state.setdefault("thu_tu", []).append(kw.get("thu_tu"))
         if "moTa" not in schema["items"]["properties"]:
@@ -120,13 +123,16 @@ def test_admin_xac_minh_web(client, admin_user, user_token, db_session, gia_lap,
     headers = auth_header(_admin_token(client))
     gia_lap["web"] = _web()
     gia_lap["anh"]["Bánh ép Huế món ăn"] = [_anh("https://a/ep.jpg", "Bánh ép Huế")]
-    monkeypatch.setattr(llm_service, "generate_json", lambda *a, **kw: [0, 1])
+    fake_llm = llm_service.generate_json
+    monkeypatch.setattr(llm_service, "generate_json", lambda prompt, schema, **kw:
+                        [0, 1] if schema["items"]["type"] == "INTEGER" else fake_llm(prompt, schema, **kw))
     r = client.post(url, headers=headers)
     assert r.status_code == 200
     assert r.json()["soNguonDocLap"] == 2
     assert r.json()["trangThai"] == "active"
     db_session.refresh(mon)
     assert r.json()["hinhAnh"] == mon.hinhAnh == "https://a/ep.jpg"
+    assert mon.tenHienThiEn == "Translated dish"
     assert anh_repo.dem_mon(db_session, mon.idMonAn) == 1
     assert mon.nguonThamKhao == "https://a.vn/1"
     assert client.post(url, headers=headers).status_code == 409
@@ -176,6 +182,12 @@ def test_web_du_phong(db_session, gia_lap, monkeypatch):
     assert mon.trangThai == "active"
     monkeypatch.setattr(serper_service, "tim_web", lambda q: pytest.fail("Không cần Search"))
     thu_thap_service.thu_thap_dia_diem(db_session, 2)
+
+
+@pytest.mark.parametrize("so_mon, uu_tien_chay", [(1, False), (2, False), (3, True), (5, True)])
+def test_prompt_chi_uu_tien_mon_chay_tu_ba_mon(so_mon, uu_tien_chay):
+    prompt = thu_thap_service._prompt_danh_sach(so_mon, [])
+    assert ("Ưu tiên ít nhất một món chay" in prompt) == uu_tien_chay
 
 
 def test_thu_thap_mon_an_xac_minh_va_khong_trung(db_session, gia_lap):
@@ -429,9 +441,6 @@ def test_admin_tra_dinh_duong_cac_mon_moi_sau_luu(client, admin_user, db_session
             raise ExternalServiceError("Gemini lỗi", "GEMINI_ERROR")
         return ket_qua, "model-gia"
 
-    def dich_gia(*args, **kwargs):
-        pytest.fail("Lượt admin giao bản dịch cho worker định kỳ")
-
     tim_quan = serper_service.tim_quan
 
     def tim_quan_gia(*args, **kwargs):
@@ -440,7 +449,6 @@ def test_admin_tra_dinh_duong_cac_mon_moi_sau_luu(client, admin_user, db_session
         return tim_quan(*args, **kwargs)
 
     monkeypatch.setattr(gemini_service, "generate_json_co_model", uoc_tinh_gia)
-    monkeypatch.setattr(dich_mon_an_service, "chay", dich_gia)
     monkeypatch.setattr(serper_service, "tim_quan", tim_quan_gia)
     r = client.post(url, json={"loai": loai, "soMon": 5}, headers=headers)
     assert r.status_code == 202
@@ -458,6 +466,9 @@ def test_admin_tra_dinh_duong_cac_mon_moi_sau_luu(client, admin_user, db_session
     db_session.expire_all()
     cac_mon = {mon.tenMon: mon for mon in db_session.scalars(select(MonAn))}
     assert all(mon.chiTietUocTinhDinhDuong is None for mon in cac_mon.values() if mon.tenMon not in mong_doi)
+    assert ket_qua["dichMonAn"]["chuaDich"] == 0
+    assert all(cac_mon[t].moTaEn == "English description" for t in mong_doi)
+    assert cac_mon["Món bịa đặt"].tenHienThiEn is None
     for ten in ("Bánh bèo", "Bánh khoái") if loai == "tat_ca" else ("Bánh bèo",):
         ct = client.get(f"/api/v1/mon-an/{cac_mon[ten].idMonAn}").json()
         if loi_gemini:

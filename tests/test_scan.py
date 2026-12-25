@@ -107,6 +107,7 @@ def test_scan_mon_hue_moi_tim_hieu_nen_qua_wikipedia(client, db_session, user_to
     thu_thap_service.lam_giau_mon(mon.idMonAn)
     db_session.refresh(mon)
     assert mon.trangThai == "active" and mon.maWikipedia == 7
+    assert mon.tenHienThiEn == "Translated dish"
     # người đã scan được báo món đã có thông tin
     assert db_session.scalar(select(ThongBao.tieuDe).where(ThongBao.idMonAn == mon.idMonAn)) == "Đã có thông tin về Cơm hến"
     r = client.get(f"{URL}/{body['idLichSuScan']}", headers=auth_header(user_token))

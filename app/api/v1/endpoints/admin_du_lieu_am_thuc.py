@@ -1,7 +1,8 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
+from sqlalchemy.orm import sessionmaker
 
 from app.api.deps import DbSession, require_admin
 from app.core.constants import TrangThaiNoiDung
@@ -27,8 +28,11 @@ def list_mon_an(
 
 
 @router.post("/mon-an/{id_mon}/xac-minh", response_model=XacMinhMonOut)
-def xac_minh_mon_an(id_mon: UUID, db: DbSession) -> XacMinhMonOut:
-    return thu_thap_service.xac_minh_admin(db, id_mon)
+def xac_minh_mon_an(id_mon: UUID, db: DbSession, background_tasks: BackgroundTasks) -> XacMinhMonOut:
+    kq = thu_thap_service.xac_minh_admin(db, id_mon)
+    if kq.trangThai == TrangThaiNoiDung.ACTIVE:
+        background_tasks.add_task(thu_thap_service.dich_ngay, (id_mon,), sessionmaker(bind=db.get_bind()))
+    return kq
 
 
 @router.get("/dia-diem", response_model=Page[DiaDiemAdminOut])

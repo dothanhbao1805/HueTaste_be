@@ -19,7 +19,7 @@ from typing import Any
 from pydantic import HttpUrl, ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.chuan_hoa import chuan_hoa_ten, do_tuong_dong
@@ -187,11 +187,14 @@ def khoa_thu_thap(db: Session, ten_khoa: str = _TEN_KHOA) -> Iterator[bool]:
 
 def _prompt_danh_sach(so_mon: int, da_co: list[str]) -> str:
     da_co_txt = ", ".join(da_co) if da_co else "(chưa có)"
+    uu_tien_chay = ""
+    if so_mon >= 3:
+        uu_tien_chay = "Ưu tiên ít nhất một món chay Huế có thật chưa có trong danh sách, như bún chay hoặc cơm chay.\n"
     return (
         "Bạn là chuyên gia ẩm thực xứ Huế (Thừa Thiên Huế, Việt Nam).\n"
         f"Liệt kê tối đa {so_mon} món ăn đặc sản hoặc món phổ biến ở thành phố Huế: bún, bánh, "
         "cơm, cháo, chè, ăn vặt, món chay Huế.\n"
-        "Ưu tiên ít nhất một món chay Huế có thật chưa có trong danh sách, như bún chay hoặc cơm chay.\n"
+        f"{uu_tien_chay}"
         "Mỗi món gồm: tenMon (tên tiếng Việt có dấu, phổ biến nhất), tenGoiKhac (tên gọi khác nếu có), "
         "danhMuc (chọn trong danh sách cho phép).\n"
         "Chỉ liệt kê món có thật, không bịa. KHÔNG lặp lại các món đã có sau đây: "
@@ -1045,6 +1048,66 @@ def _tra_dinh_duong_an_toan(
         ket_qua["loiDinhDuong"] = True
 
 
+def dich_ngay(
+    ids: tuple[uuid.UUID, ...],
+    session_factory: Callable[[], Session] = SessionLocal,
+    bao: Callable[[dict[str, int]], None] | None = None,
+) -> dict[str, int]:
+    """Chỉ dịch món đã commit trong lượt này. Dùng cùng khoá với worker 15 phút."""
+    so = {"canDich": 0, "daDich": 0, "chuaDich": 0, "loiDich": 0}
+    if not ids:
+        return so
+    han = time.monotonic() + 120
+    token = han_tac_vu.set(han)
+
+    def cap_nhat(da_dich: int, loi: int) -> None:
+        so.update(daDich=da_dich, chuaDich=max(0, so["canDich"] - da_dich), loiDich=loi)
+        if bao:
+            bao(dict(so))
+
+    try:
+        with session_factory() as db, khoa_thu_thap(db, "huetaste_dich_mon_an") as co_khoa:
+            so["canDich"] = mon_an_repo.dem_mon_cho_dich(db, ids)
+            db.rollback()
+            cap_nhat(0, 0)
+            if not so["canDich"]:
+                return so
+            if not co_khoa:
+                so["dangBan"] = 1
+                return so
+            kq = dich_mon_an_service.chay(
+                session_factory, ids_mon=ids, han_chot=han, bao_tien_do=cap_nhat
+            )
+            so.update(daDich=kq["da_dich"], chuaDich=kq["chua_dich"])
+            if so["chuaDich"] and _het_gio(han):
+                so["hetGioDich"] = 1
+    except HetGioThuThap:
+        so["hetGioDich"] = 1
+    except Exception:
+        logger.exception("Dịch sau khi lưu món gặp lỗi")
+        so["loiTacVu"] = 1
+    finally:
+        han_tac_vu.reset(token)
+    logger.info("Dịch ngay sau khi lưu món: %s", so)
+    return so
+
+
+def dich_cua_luot(lan: dict[str, Any], session_factory: Callable[[], Session] = SessionLocal) -> None:
+    ids = tuple(lan.get("ghi", {}).get("monAn", {}))
+    if not ids:
+        return
+    ket_qua = lan["ketQua"]
+    lan["giaiDoan"] = "dich"
+
+    def bao(so: dict[str, int]) -> None:
+        ket_qua["dichMonAn"] = so
+
+    so = dich_ngay(ids, session_factory, bao)
+    ket_qua["dichMonAn"] = so
+    if so.get("loiTacVu"):
+        ket_qua["loiDichMonAn"] = True
+
+
 def chay(
     loai: LoaiThuThap,
     so_mon: int | None = None,
@@ -1052,13 +1115,13 @@ def chay(
     toi_da_phut: int | None = None,
     *,
     tra_dinh_duong_mon_moi: bool = False,
-    dich_sau_thu_thap: bool = False,
+    dich_sau_thu_thap: bool = True,
     han_chot_tuyet_doi: float | None = None,
     bao_trang_thai: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any] | None:
     """Dùng chung cho worker, CLI và endpoint admin. None nếu đang có lần chạy khác giữ khoá.
 
-    toi_da_phut giới hạn bước thu thập và mỗi bước dịch có cùng thời lượng tính từ lúc bắt đầu dịch.
+    toi_da_phut giới hạn thu thập. Bước dịch có hạn riêng sau khi dữ liệu đã lưu.
     Admin và lịch tự động có hạn chót tuyệt đối. Lượt admin ưu tiên món/quán trước dinh dưỡng.
     Thu thập hết giờ thì ket_qua có hetGio=True. None/0 = không giới hạn."""
     global _lan_cuoi
@@ -1118,24 +1181,12 @@ def chay(
                         if bao_trang_thai:
                             bao_trang_thai(_lan_cuoi)
                     _tra_dinh_duong_an_toan(db, session_factory, ghi["monAn"], ket_qua, han_chot_tuyet_doi)
-                if han_chot_tuyet_doi is None and dich_sau_thu_thap:
-                    ket_qua["dichMonAn"] = {"daDich": 0, "chuaDich": 0}
-                    if ghi["monAn"]:
-                        _lan_cuoi = {**_lan_cuoi, "giaiDoan": "dich"}
-                        # Giải phóng giao dịch thu thập trước khi dịch bằng các session riêng.
-                        db.rollback()
-                        han_dich = time.monotonic() + toi_da_phut * 60 if toi_da_phut else None
-                        so = dich_mon_an_service.chay(
-                            session_factory, ids_mon=tuple(ghi["monAn"]), han_chot=han_dich
-                        )
-                        ket_qua["dichMonAn"] = {"daDich": so["da_dich"], "chuaDich": so["chua_dich"]}
-            except Exception:
-                logger.exception("Lỗi khi dịch món ăn sau thu thập")
-                ket_qua.pop("dichMonAn", None)
-                ket_qua["loiDichMonAn"] = True
-            finally:
                 if han_chot_tuyet_doi is not None and _het_gio(han_chot):
                     ket_qua["hetGio"] = True
+                if dich_sau_thu_thap and ghi["monAn"]:
+                    db.rollback()
+                    dich_cua_luot(_lan_cuoi, sessionmaker(bind=db.get_bind()))
+            finally:
                 _bao_tien_do.reset(token_bao)
                 han_tac_vu.reset(token_han)
                 _lan_cuoi = {**_lan_cuoi, "giaiDoan": None, "ketThuc": datetime.now(), "ketQua": ket_qua}
@@ -1238,6 +1289,8 @@ def lam_giau_mon(id_mon: Any, session_factory: Callable[[], Session] | None = No
                 else:
                     _xac_minh_sau_maps(db, mon, co_quan, thong_ke)
                 db.commit()
+                if mon.trangThai == TrangThaiNoiDung.ACTIVE.value:
+                    dich_ngay((id_mon,), sessionmaker(bind=db.get_bind()))
                 logger.info("Làm giàu món scan '%s': %s, quán %s", mon.tenMon, mon.trangThai, thong_ke)
             except Exception:
                 db.rollback()
