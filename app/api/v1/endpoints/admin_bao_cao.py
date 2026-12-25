@@ -1,5 +1,5 @@
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
@@ -8,9 +8,10 @@ from sqlalchemy.orm import sessionmaker
 
 from app.api.deps import DbSession, bearer, require_admin
 from app.core.constants import TrangThaiBaoCao
+from app.core.exceptions import NotFoundError
 from app.repositories import bao_cao_repo
 from app.schemas.bao_cao import (
-    BaoCaoAdminOut, BoQuaBaoCao, QuanCanXemXetOut, SoBaoCaoChoXuLyOut, ThongKeBaoCaoOut, XuLyBaoCao,
+    BaoCaoAdminOut, BoQuaBaoCao, ChiTietThongKeQuan, QuanCanXemXetOut, SoBaoCaoChoXuLyOut, ThongKeBaoCaoOut, XuLyBaoCao,
 )
 from app.schemas.common import Page
 from app.services import bao_cao_service, su_kien_admin_service
@@ -40,8 +41,29 @@ def can_xem_xet(
     page: Annotated[int, Query(ge=1)] = 1,
     size: Annotated[int, Query(ge=1, le=100)] = 20,
 ):
-    items, total = bao_cao_repo.can_xem_xet(db, q.strip(), page, size)
+    items, total = bao_cao_repo.theo_quan(db, q.strip(), page, size, "can_xem_xet", "uu_tien")
     return Page[QuanCanXemXetOut](items=items, total=total, page=page, size=size)
+
+
+@router.get("/theo-quan", response_model=Page[QuanCanXemXetOut])
+def theo_quan(
+    db: DbSession,
+    muc: Literal["tat_ca", "uu_tien", "nhieu", "binh_thuong"] = "tat_ca",
+    sapXep: Literal["uu_tien", "tong", "gan_day", "moi_nhat"] = "uu_tien",
+    q: Annotated[str, Query(max_length=255)] = "",
+    page: Annotated[int, Query(ge=1)] = 1,
+    size: Annotated[int, Query(ge=1, le=100)] = 20,
+):
+    items, total = bao_cao_repo.theo_quan(db, q.strip(), page, size, muc, sapXep)
+    return Page[QuanCanXemXetOut](items=items, total=total, page=page, size=size)
+
+
+@router.get("/quan/{idDiaDiem}/thong-ke", response_model=ChiTietThongKeQuan)
+def thong_ke_quan(idDiaDiem: uuid.UUID, db: DbSession):
+    result = bao_cao_repo.chi_tiet_quan(db, idDiaDiem)
+    if result is None:
+        raise NotFoundError("Không tìm thấy lịch sử báo cáo", "BAO_CAO_NOT_FOUND")
+    return result
 
 
 @router.get("/thong-ke", response_model=ThongKeBaoCaoOut)

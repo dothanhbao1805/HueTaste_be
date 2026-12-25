@@ -79,6 +79,8 @@ CHE_DO_AN = (CHE_DO_CHAY, "Ít dầu mỡ", "Ít đường", "Không hải sản
 
 
 NGUONG_CAN_XEM_XET = 5
+NGUONG_BAO_CAO_NHIEU = 5
+SO_NGAY_THONG_KE_BAO_CAO = 30
 
 
 class TrangThaiBaoCao(StrEnum):

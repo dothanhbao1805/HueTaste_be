@@ -55,20 +55,46 @@ class BaoCaoOut(BaseModel):
     chiTiet: list[ChiTietBaoCaoOut] = []
 
 
+class ThongKeQuan(BaseModel):
+    tongDon: int
+    tongNguoi: int
+    soChoXuLy: int
+    soDaXuLy: int
+    soBoQua: int
+    soLuotGanDay: int
+    soNguoiGanDay: int
+    soNgay: int
+    baoCaoNhieu: bool
+    soNguoiBaoCao: int  # số người có đơn đang chờ
+    canXemXet: bool  # giữ nghĩa cũ: đạt ngưỡng ưu tiên
+    moiNhat: datetime
+
+
 class BaoCaoAdminOut(BaoCaoOut):
     soNguoiBaoCao: int
     canXemXet: bool
     nguongCanhBao: int
+    thongKeQuan: ThongKeQuan
 
 
-class QuanCanXemXetOut(DiaDiemBaoCaoOut):
-    soNguoiBaoCao: int
-    moiNhat: datetime
+class QuanCanXemXetOut(DiaDiemBaoCaoOut, ThongKeQuan):
+    pass
+
+
+class LyDoThongKe(BaseModel):
+    lyDo: str
+    soLan: int
+
+
+class ChiTietThongKeQuan(QuanCanXemXetOut):
+    lyDoPhoBien: list[LyDoThongKe]
 
 
 class ThongKeBaoCaoOut(BaseModel):
     soChoXuLy: int
     soQuanCanXemXet: int
+    soQuanUuTien: int
+    soQuanBaoCaoNhieu: int
     soDaXuLy: int
 
 

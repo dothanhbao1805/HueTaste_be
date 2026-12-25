@@ -85,6 +85,10 @@ def test_admin_xu_ly_go_mon_va_an_quan(client, db_session, user_token, admin_use
     assert r.status_code == 200, r.text
     assert r.json()["trangThai"] == "DA_XU_LY" and r.json()["xuLyLuc"] and r.json()["diaDiem"]["trangThai"] == "hidden"
 
+    history = client.get(f"{URL_ADMIN}/quan/{d['gan'].idDiaDiem}/thong-ke", headers=ha).json()
+    assert history["trangThai"] == "hidden" and history["soDaXuLy"] == 1
+    assert client.get(URL_ADMIN + "/theo-quan", headers=ha).json()["items"][0]["trangThai"] == "hidden"
+
     db_session.expire_all()
     assert _id_link(db_session, d["banh_beo"], d["gan"]) is None  # đã gỡ
     assert _id_link(db_session, d["bun_bo"], d["gan"]) is not None  # giữ nguyên
@@ -210,6 +214,9 @@ def test_canh_bao_va_bo_qua(client, db_session, user_token, admin_user):
     assert latest["items"][0]["idBaoCao"] == str(xa.idBaoCao)
     page = client.get(URL_ADMIN + "?trangThai=CHO_XU_LY&size=1", headers=admin).json()
     assert page["total"] == 7 and page["items"][0]["soNguoiBaoCao"] == 6
+    for sort, expected in (("tong", "gan"), ("gan_day", "gan"), ("moi_nhat", "xa"), ("uu_tien", "gan")):
+        ranked = client.get(URL_ADMIN + "/theo-quan", params={"sapXep": sort, "size": 1}, headers=admin).json()
+        assert ranked["total"] == 2 and ranked["items"][0]["idDiaDiem"] == str(d[expected].idDiaDiem)
     groups = URL_ADMIN + "/can-xem-xet"
     assert client.get(groups + "?q=Phượng", headers=admin).json()["items"][0]["soNguoiBaoCao"] == 6
     assert client.get(groups + "?q=Bánh", headers=admin).json()["total"] == 0
@@ -219,17 +226,58 @@ def test_canh_bao_va_bo_qua(client, db_session, user_token, admin_user):
     assert client.post(url + "/bo-qua", json={"anQuan": True}, headers=admin).status_code == 422
     assert client.post(f"{URL_ADMIN}/{last['idBaoCao']}/xu-ly", json={}, headers=admin).status_code == 200
     assert client.get(URL_ADMIN + "/thong-ke", headers=admin).json() == {
-        "soChoXuLy": 6, "soQuanCanXemXet": 1, "soDaXuLy": 1,
+        "soChoXuLy": 6, "soQuanCanXemXet": 1, "soDaXuLy": 1, "soQuanUuTien": 1, "soQuanBaoCaoNhieu": 1,
     }
     result = client.post(url + "/bo-qua", json={"ketQuaXuLy": "Thiếu thông tin"}, headers=admin).json()
     assert result["trangThai"] == "BO_QUA" and result["xuLyLuc"]
     assert result["chiTiet"][0]["ketQuaXuLy"] == "BO_QUA"
     assert result["soNguoiBaoCao"] == 4 and not result["canXemXet"]
     assert result["diaDiem"]["trangThai"] == "active" and _id_link(db_session, d["banh_beo"], d["gan"])
-    assert client.get(groups, headers=admin).json()["total"] == 0
+    assert client.get(groups, headers=admin).json()["total"] == 1
     assert client.get(URL_ADMIN + "?trangThai=BO_QUA", headers=admin).json()["items"][0]["ketQuaXuLy"] == "Thiếu thông tin"
     assert su_kien_admin_repo.doc_sau(db_session, 8)[0].loai == "bao_cao_bo_qua"
     for action in ("xu-ly", "bo-qua"):
         assert client.post(f"{url}/{action}", json={}, headers=admin).status_code == 409
     assert _gui(client, user, d).status_code == 201
     assert su_kien_admin_repo.doc_sau(db_session, 9)[0].loai == "bao_cao_dat_nguong"
+
+
+def test_lich_su_quan(client, db_session, user_token, admin_user):
+    from datetime import timedelta
+    from sqlalchemy import func
+
+    d = tao_du_lieu(db_session)
+    admin = auth_header(security.create_access_token(admin_user.idNguoiDung))
+    user = auth_header(user_token)
+    quan = str(d["gan"].idDiaDiem)
+    stats = f"{URL_ADMIN}/quan/{quan}/thong-ke"
+    groups = URL_ADMIN + "/theo-quan"
+    for url in (stats, groups):
+        assert client.get(url, headers=user).status_code == 403
+    assert client.get(stats, headers=admin).status_code == 404
+    for i in range(6):
+        report = _gui(client, user, d).json()
+        assert "thongKeQuan" not in report
+        url = f"{URL_ADMIN}/{report['idBaoCao']}"
+        if i == 4:
+            current = client.get(url, headers=admin).json()["thongKeQuan"]
+            assert current["baoCaoNhieu"] and not current["canXemXet"]
+            assert current["soChoXuLy"] == 1 and current["soBoQua"] == 4
+            assert current["tongNguoi"] == current["soNguoiGanDay"] == 1
+        assert client.post(url + "/bo-qua", json={}, headers=admin).status_code == 200
+    events = su_kien_admin_repo.doc_sau(db_session, 0)
+    assert [e.loai for e in events[::2]] == ["bao_cao_moi"] * 4 + ["bao_cao_nhieu", "bao_cao_moi"]
+    data = client.get(stats, headers=admin).json()
+    assert data["soBoQua"] == data["tongDon"] == data["lyDoPhoBien"][0]["soLan"] == 6
+    assert client.get(groups + "?muc=nhieu", headers=admin).json()["total"] == 1
+    assert client.get(groups + "?muc=uu_tien", headers=admin).json()["total"] == 0
+    assert client.get(URL_ADMIN + "/can-xem-xet", headers=admin).json()["total"] == 1
+    for bc in db_session.scalars(select(BaoCao)):
+        bc.ngayTao = db_session.scalar(select(func.now())) - timedelta(days=31)
+    db_session.commit()
+    data = client.get(stats, headers=admin).json()
+    assert not data["baoCaoNhieu"] and data["soLuotGanDay"] == 0 and data["tongDon"] == 6
+    assert client.get(groups + "?muc=binh_thuong", headers=admin).json()["total"] == 1
+    assert client.get(URL_ADMIN + "/can-xem-xet", headers=admin).json()["total"] == 0
+    page = client.get(URL_ADMIN, params={"idDiaDiem": quan, "trangThai": "BO_QUA", "size": 2}, headers=admin).json()
+    assert page["total"] == 6 and len(page["items"]) == 2

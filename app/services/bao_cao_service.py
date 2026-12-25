@@ -2,6 +2,7 @@
 import uuid
 from datetime import datetime
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.constants import NGUONG_CAN_XEM_XET, KetQuaChiTietBaoCao, LoaiThongBao, TrangThaiBaoCao, TrangThaiNoiDung
@@ -9,7 +10,7 @@ from app.core.exceptions import AppException, ConflictError, NotFoundError
 from app.models.bao_cao import BaoCao
 from app.models.dia_diem import DiaDiem
 from app.models.nguoi_dung import NguoiDung
-from app.repositories import bao_cao_repo, dia_diem_repo, nguoi_dung_repo, su_kien_admin_repo
+from app.repositories import bao_cao_repo, dia_diem_repo, su_kien_admin_repo
 from app.schemas.bao_cao import (
     BaoCaoAdminOut,
     BaoCaoOut,
@@ -28,14 +29,22 @@ from app.services import thong_bao_service
 def _outs(db: Session, ds: list[BaoCao], la_admin: bool) -> list[BaoCaoOut]:
     chi_tiet = bao_cao_repo.chi_tiet_of(db, [bc.idBaoCao for bc in ds])
     counts = bao_cao_repo.dem_theo_quan(db, {bc.idDiaDiem for bc in ds}) if la_admin else {}
+    quans = {q.idDiaDiem: q for q in db.scalars(
+        select(DiaDiem).where(DiaDiem.idDiaDiem.in_({bc.idDiaDiem for bc in ds}))
+    )} if ds else {}
+    users = {u.idNguoiDung: u for u in db.scalars(
+        select(NguoiDung).where(NguoiDung.idNguoiDung.in_({bc.idNguoiDung for bc in ds}))
+    )} if ds and la_admin else {}
     ket_qua = []
     for bc in ds:
-        dd = dia_diem_repo.get_by_id(db, bc.idDiaDiem)
-        nguoi = nguoi_dung_repo.get_by_id(db, bc.idNguoiDung) if la_admin else None
-        count = counts.get(bc.idDiaDiem, 0)
+        dd = quans[bc.idDiaDiem]
+        nguoi = users.get(bc.idNguoiDung)
+        stats = counts.get(bc.idDiaDiem)
+        count = stats["soNguoiBaoCao"] if stats else 0
         model = BaoCaoAdminOut if la_admin else BaoCaoOut
         ket_qua.append(
             model(
+                thongKeQuan=stats,
                 soNguoiBaoCao=count,
                 canXemXet=count >= NGUONG_CAN_XEM_XET,
                 nguongCanhBao=NGUONG_CAN_XEM_XET,
@@ -83,7 +92,12 @@ def gui(db: Session, user: NguoiDung, body: GuiBaoCao) -> BaoCaoOut:
         trangThai=TrangThaiBaoCao.CHO_XU_LY.value,
     )
     bao_cao_repo.add_chi_tiet(db, bc.idBaoCao, body.idMonAn)
-    loai = "bao_cao_dat_nguong" if len(dang_cho) + 1 == NGUONG_CAN_XEM_XET else "bao_cao_moi"
+    if len(dang_cho) + 1 == NGUONG_CAN_XEM_XET:
+        loai = "bao_cao_dat_nguong"
+    elif bao_cao_repo.vua_dat_nguong(db, dd.idDiaDiem):
+        loai = "bao_cao_nhieu"
+    else:
+        loai = "bao_cao_moi"
     su_kien_admin_repo.ghi(db, loai, bc.idBaoCao)
     db.commit()
     db.refresh(bc)

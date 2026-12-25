@@ -1,6 +1,9 @@
 import uuid
 
-from sqlalchemy import func, select
+from datetime import timedelta
+
+from sqlalchemy import case, func, literal, or_, select
+from app.core.constants import NGUONG_BAO_CAO_NHIEU, SO_NGAY_THONG_KE_BAO_CAO
 from sqlalchemy.orm import Session
 
 from app.core.constants import NGUONG_CAN_XEM_XET, KetQuaChiTietBaoCao, TrangThaiBaoCao
@@ -37,47 +40,99 @@ def nguoi_dang_cho(db: Session, id_dia_diem: uuid.UUID) -> set[uuid.UUID]:
     return set(db.scalars(stmt))
 
 
-def _theo_quan():
-    return (
-        select(
-            BaoCao.idDiaDiem,
-            func.count(BaoCao.idNguoiDung.distinct()).label("soNguoiBaoCao"),
-            func.max(BaoCao.ngayTao).label("moiNhat"),
-        )
-        .where(BaoCao.trangThai == TrangThaiBaoCao.CHO_XU_LY)
-        .group_by(BaoCao.idDiaDiem)
+def _moc(db: Session):
+    # Dùng cùng đồng hồ với cột ngayTao (server_default=now).
+    return db.scalar(select(func.now())) - timedelta(days=SO_NGAY_THONG_KE_BAO_CAO)
+
+
+def vua_dat_nguong(db: Session, id_quan: uuid.UUID) -> bool:
+    # Đọc có khóa sau khi đã khóa quán và flush đơn mới, kể cả ở REPEATABLE READ.
+    ids = select(BaoCao.idBaoCao).where(
+        BaoCao.idDiaDiem == id_quan, BaoCao.ngayTao >= _moc(db)
+    ).limit(NGUONG_BAO_CAO_NHIEU + 1).with_for_update()
+    return len(db.scalars(ids).all()) == NGUONG_BAO_CAO_NHIEU
+
+
+def _theo_quan(db: Session, ids=None):
+    cho = BaoCao.trangThai == TrangThaiBaoCao.CHO_XU_LY
+    gan_day = BaoCao.ngayTao >= _moc(db)
+    nguoi_cho = func.count(case((cho, BaoCao.idNguoiDung)).distinct())
+    luot = func.count(case((gan_day, 1)))
+    stmt = select(
+        BaoCao.idDiaDiem,
+        func.count().label("tongDon"),
+        func.count(BaoCao.idNguoiDung.distinct()).label("tongNguoi"),
+        func.count(case((cho, 1))).label("soChoXuLy"),
+        func.count(case((BaoCao.trangThai == TrangThaiBaoCao.DA_XU_LY, 1))).label("soDaXuLy"),
+        func.count(case((BaoCao.trangThai == TrangThaiBaoCao.BO_QUA, 1))).label("soBoQua"),
+        nguoi_cho.label("soNguoiBaoCao"),
+        (nguoi_cho >= NGUONG_CAN_XEM_XET).label("canXemXet"),
+        luot.label("soLuotGanDay"),
+        func.count(case((gan_day, BaoCao.idNguoiDung)).distinct()).label("soNguoiGanDay"),
+        literal(SO_NGAY_THONG_KE_BAO_CAO).label("soNgay"),
+        (luot >= NGUONG_BAO_CAO_NHIEU).label("baoCaoNhieu"),
+        func.max(BaoCao.ngayTao).label("moiNhat"),
+    ).group_by(BaoCao.idDiaDiem)
+    if ids is not None:
+        stmt = stmt.where(BaoCao.idDiaDiem.in_(ids))
+    return stmt.subquery()
+
+
+def dem_theo_quan(db: Session, ids: set[uuid.UUID]):
+    if not ids:
+        return {}
+    return {r["idDiaDiem"]: r for r in db.execute(select(_theo_quan(db, ids))).mappings()}
+
+
+def _canh_bao(c):
+    return or_(c.canXemXet, c.baoCaoNhieu)
+
+
+def _quan(nhom):
+    return select(nhom, DiaDiem.tenDiaDiem, DiaDiem.trangThai).join(
+        DiaDiem, DiaDiem.idDiaDiem == nhom.c.idDiaDiem
     )
 
 
-def dem_theo_quan(db: Session, ids: set[uuid.UUID]) -> dict[uuid.UUID, int]:
-    if not ids:
-        return {}
-    return {row.idDiaDiem: row.soNguoiBaoCao for row in db.execute(_theo_quan().where(BaoCao.idDiaDiem.in_(ids)))}
-
-
-def _can_xem_xet():
-    return _theo_quan().having(func.count(BaoCao.idNguoiDung.distinct()) >= NGUONG_CAN_XEM_XET).subquery()
-
-
-def can_xem_xet(db: Session, q: str, page: int, size: int):
-    nhom = _can_xem_xet()
-    stmt = select(
-        DiaDiem.idDiaDiem, DiaDiem.tenDiaDiem, DiaDiem.trangThai, nhom.c.soNguoiBaoCao, nhom.c.moiNhat
-    ).join(nhom, nhom.c.idDiaDiem == DiaDiem.idDiaDiem)
+def theo_quan(db: Session, q: str, page: int, size: int, muc: str, sap_xep: str):
+    nhom = _theo_quan(db)
+    c = nhom.c
+    stmt = _quan(nhom)
     if q:
         stmt = stmt.where(DiaDiem.tenDiaDiem.icontains(q, autoescape=True))
+    if muc != "tat_ca":
+        stmt = stmt.where({
+            "can_xem_xet": _canh_bao(c), "uu_tien": c.canXemXet,
+            "nhieu": c.baoCaoNhieu, "binh_thuong": ~_canh_bao(c),
+        }[muc])
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    stmt = stmt.order_by(nhom.c.soNguoiBaoCao.desc(), nhom.c.moiNhat.desc(), DiaDiem.idDiaDiem)
+    thu_tu = {
+        "uu_tien": [c.canXemXet.desc(), c.baoCaoNhieu.desc(), c.soNguoiBaoCao.desc(), c.soLuotGanDay.desc()],
+        "tong": [c.tongDon.desc()], "gan_day": [c.soLuotGanDay.desc()], "moi_nhat": [],
+    }
+    stmt = stmt.order_by(*thu_tu[sap_xep], c.moiNhat.desc(), c.idDiaDiem)
     return db.execute(stmt.offset((page - 1) * size).limit(size)).mappings().all(), total
 
 
-def thong_ke(db: Session) -> dict[str, int]:
-    counts = dict(db.execute(select(BaoCao.trangThai, func.count()).group_by(BaoCao.trangThai)).all())
-    return {
-        "soChoXuLy": counts.get(TrangThaiBaoCao.CHO_XU_LY, 0),
-        "soDaXuLy": counts.get(TrangThaiBaoCao.DA_XU_LY, 0),
-        "soQuanCanXemXet": db.scalar(select(func.count()).select_from(_can_xem_xet())) or 0,
-    }
+def chi_tiet_quan(db: Session, id_quan: uuid.UUID):
+    row = db.execute(_quan(_theo_quan(db, [id_quan]))).mappings().first()
+    if not row:
+        return None
+    ly_do = select(BaoCao.lyDo, func.count().label("soLan")).where(
+        BaoCao.idDiaDiem == id_quan
+    ).group_by(BaoCao.lyDo).order_by(func.count().desc(), BaoCao.lyDo).limit(3)
+    return {**row, "lyDoPhoBien": db.execute(ly_do).mappings().all()}
+
+
+def thong_ke(db: Session):
+    c = _theo_quan(db).c
+    return db.execute(select(
+        func.coalesce(func.sum(c.soChoXuLy), 0).label("soChoXuLy"),
+        func.coalesce(func.sum(c.soDaXuLy), 0).label("soDaXuLy"),
+        func.count(case((_canh_bao(c), 1))).label("soQuanCanXemXet"),
+        func.count(case((c.canXemXet, 1))).label("soQuanUuTien"),
+        func.count(case((c.baoCaoNhieu, 1))).label("soQuanBaoCaoNhieu"),
+    )).mappings().one()
 
 
 def search(
@@ -105,9 +160,9 @@ def search(
     total = db.scalar(select(func.count()).select_from(BaoCao).where(*dieu_kien)) or 0
     stmt = select(BaoCao).where(*dieu_kien)
     if uu_tien and trang_thai == TrangThaiBaoCao.CHO_XU_LY and not id_dia_diem:
-        nhom = _can_xem_xet()
+        nhom = _theo_quan(db)
         stmt = stmt.outerjoin(nhom, nhom.c.idDiaDiem == BaoCao.idDiaDiem).order_by(
-            nhom.c.idDiaDiem.is_(None), nhom.c.soNguoiBaoCao.desc()
+            nhom.c.canXemXet.desc(), nhom.c.baoCaoNhieu.desc(), nhom.c.soNguoiBaoCao.desc()
         )
     stmt = (
         stmt.order_by(BaoCao.ngayTao.desc(), BaoCao.idBaoCao)
