@@ -116,9 +116,10 @@ def test_pipeline_khong_gan_lai_mon_vi_pham(client, db_session, user_token, admi
     )
     p["anh"] = "https://img/quan.jpg"
     monkeypatch.setattr(serper_service, "tim_anh", lambda *args: [])
+    bc = thu_thap_service.BangChungQuan(tenDiaDiem=p["ten"], url="https://menu.vn", trichDan="Thực đơn")
     tk = thu_thap_service._thong_ke_quan()
-    thu_thap_service._luu_quan(db_session, d["banh_beo"], p, 20, tk)
-    thu_thap_service._luu_quan(db_session, d["che_chay"], p, 20, tk)
+    thu_thap_service._luu_quan(db_session, d["banh_beo"], p, 20, tk, bc)
+    thu_thap_service._luu_quan(db_session, d["che_chay"], p, 20, tk, bc)
     db_session.commit()
     assert _id_link(db_session, d["banh_beo"], d["gan"]) is None
     assert _id_link(db_session, d["che_chay"], d["gan"]) is not None  # món khác vẫn gắn bình thường

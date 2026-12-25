@@ -5,6 +5,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 from app.core.constants import LoaiThuThap
+from app.schemas.du_lieu_am_thuc import BangChungQuan
 from app.schemas.mon_an import DiaDiemChiTietOut, MonAnChiTietOut
 
 
@@ -69,6 +70,7 @@ class MonAnAdminChiTietOut(MonAnChiTietOut):
     """Chi tiết món cho admin: xem được cả món unverified/hidden mà API công khai ẩn."""
 
     trangThai: str
+    bangChungQuan: dict[str, BangChungQuan] = {}
 
 
 class DiaDiemAdminChiTietOut(DiaDiemChiTietOut):

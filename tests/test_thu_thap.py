@@ -48,6 +48,15 @@ def gia_lap(monkeypatch):
     for ten in ("Bánh khoái", "Món bịa đặt", "Bánh canh Nam Phổ", "Bánh ép"):
         state["anh"][f"{ten} Huế món ăn"] = [_anh("https://a/ep.jpg", f"{ten} Huế")]
 
+    def fake_bang_chung(mon, places, nguon, loi):
+        if mon == "Món bịa đặt":
+            return {}
+        return {p["id"]: thu_thap_service.BangChungQuan(
+            tenDiaDiem=p["ten"], url="https://menu.vn/" + p["id"], trichDan=f'{p["ten"]} phục vụ {mon}'
+        ) for p in places}
+
+    monkeypatch.setattr(thu_thap_service.bang_chung_quan, "tim", fake_bang_chung)
+
     def fake_llm(prompt, schema, **kw):
         state["prompts"].append(prompt)
         state.setdefault("thu_tu", []).append(kw.get("thu_tu"))
@@ -152,6 +161,9 @@ def test_admin_kiem_tra_google_ke_ca_khi_co_quan(db_session, gia_lap, monkeypatc
     kq = thu_thap_service.xac_minh_admin(db_session, mon.idMonAn)
     assert len(queries) == 1 and "Bánh ép" in queries[0]
     assert kq.coQuan and kq.trangThai == "active"
+    assert kq.soQuanLienQuan == len(kq.bangChungQuan) == 1
+    link = db_session.scalar(select(MonAnDiaDiem))
+    assert link.daXacMinh and link.ngayXacMinh and link.nguonXacMinh == "https://menu.vn/ep"
     assert "Bánh ép Bà Đỏ Huế" in gia_lap["tim_anh"]
     assert kq.hinhAnh == "https://a/ep.jpg"
 
@@ -254,11 +266,11 @@ def test_thu_thap_dia_diem_khong_trung(db_session, gia_lap):
     assert p1.mucGia == 1 and float(p1.diemTrungBinh) == 4.6 and p1.hinhAnh == "https://lh5.googleusercontent.com/p1"
     assert json.loads(p1.gioMoCua) == ["Thứ Hai: 6:00–22:00"]
     dac_trung = db_session.scalars(select(MonAnDiaDiem.laMonDacTrung).where(MonAnDiaDiem.idDiaDiem == p1.idDiaDiem)).all()
-    assert sorted(dac_trung) == [False, True]  # quán tên "Bún bò Huế..." là đặc trưng cho bún bò
+    assert dac_trung == [False, False]  # không suy ra món đặc trưng từ tên
 
 
-def test_tim_quan_xac_minh_mon_unverified_nho_quan_mang_ten_mon(db_session, gia_lap):
-    """Món Huế không có bài Wikipedia (unverified) được bật lên khi Google Maps có quán mang tên món."""
+def test_tim_quan_xac_minh_mon_unverified_nho_bang_chung(db_session, gia_lap):
+    """Món Huế không có bài Wikipedia (unverified) được bật lên khi có bằng chứng bán món."""
     gia_lap["danh_sach"] = [
         {"tenMon": "Bánh canh Nam Phổ", "danhMuc": "Bún - Bánh canh - Mì"},
         {"tenMon": "Bánh ép Huế", "danhMuc": "Bánh Huế"},
@@ -267,9 +279,9 @@ def test_tim_quan_xac_minh_mon_unverified_nho_quan_mang_ten_mon(db_session, gia_
     thu_thap_service.thu_thap_mon_an(db_session, 5)
     assert {m.trangThai for m in db_session.scalars(select(MonAn))} == {"unverified"}
     gia_lap["places"] = {
-        "Bánh canh Nam Phổ Huế": [_place("p1", "Bánh canh Nam Phổ Bà Đợi")],
+        "Bánh canh Nam Phổ Huế": [_place("p1", "Quán Bà Đợi")],
         "Bánh ép Huế": [_place("p2", "Bánh ép Bà Đỏ")],  # bỏ đuôi "Huế" khi so tên
-        "Món bịa đặt Huế": [_place("p3", "Quán cơm gần đó")],  # Maps luôn trả quán, nhưng không mang tên món
+        "Món bịa đặt Huế": [_place("p3", "Món bịa đặt")],  # Trùng tên chưa đủ
     }
     tk = thu_thap_service.thu_thap_dia_diem(db_session, 8)
     assert tk["monXacMinh"] == 2 and tk["monDaXet"] == 3

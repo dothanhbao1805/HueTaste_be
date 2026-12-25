@@ -1,7 +1,8 @@
 import uuid
+from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, ForeignKey, Numeric, UniqueConstraint, text
+from sqlalchemy import Boolean, ForeignKey, Numeric, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -24,6 +25,10 @@ class MonAnDiaDiem(Base):
         nullable=False,
     )
     giaBan: Mapped[Decimal | None] = mapped_column(Numeric(12, 0), nullable=True)
+    daXacMinh: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    nguonXacMinh: Mapped[str | None] = mapped_column(Text)
+    noiDungXacMinh: Mapped[str | None] = mapped_column(Text)
+    ngayXacMinh: Mapped[datetime | None]
     laMonDacTrung: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("0")
     )

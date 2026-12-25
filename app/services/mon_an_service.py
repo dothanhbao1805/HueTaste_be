@@ -81,7 +81,13 @@ def get_chi_tiet_admin(db: Session, id_mon: uuid.UUID) -> dict:
     mon = mon_an_repo.get_by_id(db, id_mon)
     if not mon:
         raise NotFoundError("Không tìm thấy món ăn", "MON_AN_NOT_FOUND")
-    return {**_chi_tiet(db, mon, None).model_dump(), "trangThai": mon.trangThai}
+    from app.services.bang_chung_quan import con_han
+
+    bang_chung = {
+        str(dd.idDiaDiem): bc for link, dd in dia_diem_repo.quan_of_mons(db, [id_mon])
+        if (bc := con_han(link, dd.tenDiaDiem))
+    }
+    return {**_chi_tiet(db, mon, None).model_dump(), "trangThai": mon.trangThai, "bangChungQuan": bang_chung}
 
 
 def _chi_tiet(db: Session, mon: MonAn, user: NguoiDung | None, ngon_ngu: str = "vi") -> MonAnChiTietOut:

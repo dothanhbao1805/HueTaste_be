@@ -20,12 +20,20 @@ class NguonWeb(BaseModel):
     phuHop: bool = False
 
 
+class BangChungQuan(BaseModel):
+    tenDiaDiem: str
+    url: str
+    trichDan: str
+
+
 class XacMinhMonOut(BaseModel):
     tenMon: str
     trangThai: TrangThaiNoiDung
     hinhAnh: str | None = None
     wikipedia: str | None = None
     coQuan: bool = False
+    soQuanLienQuan: int = 0
+    bangChungQuan: list[BangChungQuan] = []
     nguonWeb: list[NguonWeb] = []
     soNguonDocLap: int = 0
     loi: list[str] = []
