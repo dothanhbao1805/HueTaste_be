@@ -103,7 +103,7 @@ def test_admin_xu_ly_go_mon_va_an_quan(client, db_session, user_token, admin_use
     assert {c["ketQuaXuLy"] for c in cua_toi["chiTiet"]} == {"VI_PHAM", "KHONG_VI_PHAM"}
 
 
-def test_pipeline_khong_gan_lai_mon_vi_pham(client, db_session, user_token, admin_user):
+def test_pipeline_khong_gan_lai_mon_vi_pham(client, db_session, user_token, admin_user, monkeypatch):
     d = tao_du_lieu(db_session)
     bc = _gui(client, auth_header(user_token), d).json()
     ha = auth_header(_admin_token(client))
@@ -114,8 +114,11 @@ def test_pipeline_khong_gan_lai_mon_vi_pham(client, db_session, user_token, admi
     p = serper_service.chuan_hoa(
         {"placeId": "p_gan", "title": "Bún bò O Phượng", "latitude": 16.4650, "longitude": 107.5920, "rating": 4.7}
     )
-    thu_thap_service._luu_quan(db_session, d["banh_beo"], p, 20)
-    thu_thap_service._luu_quan(db_session, d["che_chay"], p, 20)
+    p["anh"] = "https://img/quan.jpg"
+    monkeypatch.setattr(serper_service, "tim_anh", lambda *args: [])
+    tk = thu_thap_service._thong_ke_quan()
+    thu_thap_service._luu_quan(db_session, d["banh_beo"], p, 20, tk)
+    thu_thap_service._luu_quan(db_session, d["che_chay"], p, 20, tk)
     db_session.commit()
     assert _id_link(db_session, d["banh_beo"], d["gan"]) is None
     assert _id_link(db_session, d["che_chay"], d["gan"]) is not None  # món khác vẫn gắn bình thường

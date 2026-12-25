@@ -16,6 +16,22 @@ REST API for **HueTaste**, a context-aware food recommendation system for Hue Ci
 
 Python 3.13, FastAPI, SQLAlchemy 2.0, Alembic, MySQL 8, Pydantic, PyJWT, bcrypt, APScheduler, HTTPX, pytest.
 
+## Cover images and migration 0017
+
+The collector requires a reachable HTTPS cover with a supported image signature for each dish and place. It checks existing covers, Wikipedia or Maps results, gallery images and optionally Serper Images. Setting `THU_THAP_ANH_BAT=false` disables Serper Images in the collector. The cover requirement still applies. Scan drafts can stay unverified until an image is available.
+
+On an existing database at revision 0016, run the following from the backend directory before migrating. The preview can use Serper credits. Only the second command writes image data.
+
+```powershell
+.venv\Scripts\python -m scripts.bo_sung_anh
+.venv\Scripts\python -m scripts.bo_sung_anh --ap-dung
+.venv\Scripts\python -m alembic upgrade head
+```
+
+The script skips test entries beginning with `[TEST-BC]` or `QA realtime `. Review any unresolved active rows and supply a cover or hide the row before migration. MySQL checks for a nonempty cover on active rows. External URLs can expire. If cleanup removes the last usable cover, the affected active record becomes hidden and retains its links.
+
+The admin collection result reports skipped dishes (`boQuaMonThieuAnh`), skipped places (`boQuaQuanThieuAnh`) and image errors (`loiTaiAnh`) per stage.
+
 ## Testing
 
 177 test cases cover the API endpoints and services: authentication, recommendations, reports, data collection, image scan, chatbot, uploads and more.

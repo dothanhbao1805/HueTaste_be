@@ -92,5 +92,7 @@ def go_url(db: Session, url: str) -> None:
     for model, list_anh, khoa in ((MonAn, list_mon, "idMonAn"), (DiaDiem, list_dia_diem, "idDiaDiem")):
         for doi_tuong in db.scalars(select(model).where(model.hinhAnh == url)).all():
             con_lai = list_anh(db, getattr(doi_tuong, khoa))
-            doi_tuong.hinhAnh = con_lai[0].url if con_lai else None
+            doi_tuong.hinhAnh = next((a.url for a in con_lai if a.url.strip()), None)
+            if not doi_tuong.hinhAnh and doi_tuong.trangThai == "active":
+                doi_tuong.trangThai = "hidden"
     db.flush()

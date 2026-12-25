@@ -352,13 +352,25 @@ def _tim_mon(db: Session, keys: list[str], nd: dict | None) -> MonAn | None:
 
 
 def _anh_tai_duoc(url: str | None) -> str | None:
-    """Giữ URL nếu app tải được, ngược lại None (bước cập nhật không ghi đè giá trị None)."""
-    return url if url and kiem_tra_anh_service.kiem_tra(url) == kiem_tra_anh_service.OK else None
+    if not url:
+        return None
+    for _ in range(2):
+        ket_qua = kiem_tra_anh_service.kiem_tra(url)
+        if ket_qua == kiem_tra_anh_service.OK:
+            return url
+        if ket_qua != kiem_tra_anh_service.TAM_THOI:
+            break
+    return None
+
+
+class _ThieuAnh(Exception):
+    """Huỷ riêng ứng viên không có bìa dùng được."""
 
 
 def _luu_mon(
-    db: Session, uv: dict, nd: dict | None, khop_chac: bool, tag: dict | None, danh_muc: list[str]
-) -> str:
+    db: Session, uv: dict, nd: dict | None, khop_chac: bool, tag: dict | None, danh_muc: list[str],
+    tk: dict[str, int],
+) -> tuple[str, MonAn, int]:
     """Upsert 1 món. Trả 'moi' hoặc 'capNhat'."""
     tag = tag or {}
     keys = _khoa_ten(uv)
@@ -366,7 +378,6 @@ def _luu_mon(
     fields: dict[str, Any] = {
         "tenMon": uv["tenMon"][:255],
         "moTa": tag.get("moTa") or ((nd or {}).get("extract") or "")[:1000] or None,
-        "hinhAnh": _anh_tai_duoc((nd or {}).get("anh")),
         "buoiPhuHop": _csv(tag.get("buoiPhuHop"), {b.value for b in Buoi}),
         "thoiTietPhuHop": _csv(tag.get("thoiTietPhuHop"), {t.value for t in ThoiTiet}),
         "giaThamKhaoTu": _gia(tag.get("giaThamKhaoTu")),
@@ -382,6 +393,9 @@ def _luu_mon(
         return _tim_mon(db, keys, nd)
 
     mon = _tim()
+    fields["hinhAnh"], gallery = _chuan_bi_anh(
+        db, mon or MonAn(tenMon=fields["tenMon"]), (nd or {}).get("anh") if khop_chac else None, tk
+    )
     la_moi = mon is None
     try:
         with db.begin_nested():
@@ -398,10 +412,11 @@ def _luu_mon(
         if mon is None:
             raise
         la_moi = False
+        fields["hinhAnh"] = _anh_tai_duoc(mon.hinhAnh) or fields["hinhAnh"]
         _cap_nhat_mon(db, mon, dict(fields), dm.idDanhMucMonAn)
     if tag:
         _luu_tag(db, mon, tag)
-    return "moi" if la_moi else "capNhat"
+    return ("moi" if la_moi else "capNhat"), mon, _ghi_gallery(db, mon, gallery)
 
 
 def _ten_danh_muc(db: Session) -> list[str]:
@@ -457,7 +472,8 @@ def _xu_ly_ung_vien(
 ) -> dict[str, int]:
     """Xác minh Wikipedia -> trích tag theo lô -> upsert. Dùng chung cho thu thập định kỳ và món từ scan.
     Hết giờ thì dừng trước lô kế tiếp và thêm hetGio/daXuLy vào thống kê (lô đã xong đã commit)."""
-    thong_ke = {"deXuat": len(ung_vien), "moi": 0, "capNhat": 0, "chuaXacMinh": 0, "loi": 0, "anhMon": 0}
+    thong_ke = {"deXuat": len(ung_vien), "moi": 0, "capNhat": 0, "chuaXacMinh": 0, "loi": 0, "anhMon": 0,
+                "boQuaMonThieuAnh": 0, "loiTaiAnh": 0}
     for i in range(0, len(ung_vien), _LO_TRICH_XUAT):
         if _het_gio(han_chot):
             logger.warning("Hết giờ thu thập món ăn: đã xử lý %s/%s món", i, len(ung_vien))
@@ -481,18 +497,20 @@ def _xu_ly_ung_vien(
         for (uv, nd, khop_chac), tag in zip(lo, tags):
             try:
                 with db.begin_nested():
-                    ket = _luu_mon(db, uv, nd, khop_chac, tag, danh_muc)
+                    ket, mon, so_anh = _luu_mon(db, uv, nd, khop_chac, tag, danh_muc, thong_ke)
+                _ghi_nhan("monAn", mon.idMonAn, ket == "moi")
+                thong_ke["anhMon"] += so_anh
                 thong_ke[ket] += 1
                 if nd is None:
                     thong_ke["chuaXacMinh"] += 1
+            except _ThieuAnh:
+                thong_ke["boQuaMonThieuAnh"] += 1
+                logger.info("Bỏ qua món thiếu ảnh: %s", uv["tenMon"])
+            except HetGioThuThap:
+                raise
             except Exception:
                 logger.exception("Lỗi khi lưu món '%s'", uv["tenMon"])
                 thong_ke["loi"] += 1
-            else:
-                mon = _tim_mon(db, _khoa_ten(uv), nd)
-                if mon is not None:
-                    _ghi_nhan("monAn", mon.idMonAn, ket == "moi")
-                    thong_ke["anhMon"] += _luu_anh_mon_an_toan(db, mon)
         db.commit()
         if bao := _bao_tien_do.get():
             bao("monAn", thong_ke)
@@ -521,7 +539,8 @@ def _khop_anh_dao_tu(ten: str, tieu_de: str) -> bool:
 
 
 def _them_anh(
-    ds: list[dict[str, Any]], ten: str, can: int, them: Callable[[dict[str, Any]], bool], *, anh_mon: bool = False
+    ds: list[dict[str, Any]], ten: str, can: int, them: Callable[[dict[str, Any]], bool], *,
+    anh_mon: bool = False, tk: dict[str, int] | None = None
 ) -> int:
     """Thêm tối đa `can` ảnh hợp lệ: URL https, đủ rộng, tiêu đề ảnh nhắc đến `ten` (tránh ảnh lạc đề),
     và app tải được thật. Việc tải thử để cuối cùng vì tốn thời gian nhất."""
@@ -538,74 +557,67 @@ def _them_anh(
         tieu_de = a.get("tieuDe") or ""
         if not ten_mon_trong_ten_quan(ten, tieu_de) and not (anh_mon and _khop_anh_dao_tu(ten, tieu_de)):
             continue
-        if _anh_tai_duoc(url) and them(a):
+        if not _anh_tai_duoc(url):
+            if tk is not None:
+                tk["loiTaiAnh"] += 1
+            continue
+        if them(a):
             them_duoc += 1
     return them_duoc
 
 
-def _dat_anh_bia(doi_tuong: MonAn | DiaDiem, ds_anh: list[Any]) -> None:
-    """Chưa có ảnh bìa thì lấy ảnh đầu tiên của gallery, kể cả khi lượt này không thêm được ảnh mới."""
-    if ds_anh and not doi_tuong.hinhAnh:
-        doi_tuong.hinhAnh = ds_anh[0].url
+def _chuan_bi_anh(
+    db: Session, dt: MonAn | DiaDiem, nguon: str | None, tk: dict[str, int],
+) -> tuple[str, list[dict]]:
+    """Kiểm tra trước khi INSERT/UPDATE để cả ràng buộc MySQL và gallery cùng hợp lệ."""
+    mon = isinstance(dt, MonAn)
+    ten = dt.tenMon if mon else dt.tenDiaDiem
+    gioi_han = settings.THU_THAP_SO_ANH_MON if mon else settings.THU_THAP_SO_ANH_QUAN
+    cu = _anh_cua(db, dt) if dt in db else []
+    da_co = {a.url for a in cu}
+    moi = []
+    bia = _anh_tai_duoc(dt.hinhAnh)
+    if dt.hinhAnh and not bia:
+        tk["loiTaiAnh"] += 1
+    if nguon and nguon != dt.hinhAnh:
+        if _anh_tai_duoc(nguon):
+            bia = bia or nguon
+            if not mon and nguon not in da_co:
+                moi.append({"url": nguon, "nguon": "Google Maps"})
+                da_co.add(nguon)
+        else:
+            tk["loiTaiAnh"] += 1
+    if not bia:
+        bia = next((a.url for a in cu if _anh_tai_duoc(a.url)), None)
+
+    def them(a: dict) -> bool:
+        if a["url"] in da_co:
+            return False
+        da_co.add(a["url"])
+        moi.append(a)
+        return True
+
+    if settings.THU_THAP_ANH_BAT and (not bia or len(da_co) < min(gioi_han, _DA_DU_ANH)):
+        q = f"{_tu_khoa_mon(dt)} món ăn" if mon else f"{ten} {dt.diaChi or 'Huế'}"
+        for lan in range(2):
+            try:
+                ds = serper_service.tim_anh(q, max(1, gioi_han) * 3)
+                _them_anh(ds, ten, max(1, gioi_han - len(da_co)), them, anh_mon=mon, tk=tk)
+                break
+            except ExternalServiceError as exc:
+                tk["loiTaiAnh"] += 1
+                logger.warning("Lỗi tìm ảnh cho %s: %s", ten, exc.message)
+                if lan or exc.code in _MA_CHUA_CAU_HINH:
+                    break
+    if not bia and not moi:
+        raise _ThieuAnh(ten)
+    return bia or moi[0]["url"], moi
 
 
-def _luu_anh_mon(db: Session, mon: MonAn) -> int:
-    """1 lượt Serper Images cho món `active` còn thiếu ảnh. Trả số ảnh mới thêm."""
-    toi_da = settings.THU_THAP_SO_ANH_MON
-    da_co = anh_repo.dem_mon(db, mon.idMonAn)
-    them_duoc = 0
-    if (
-        settings.THU_THAP_ANH_BAT
-        and mon.trangThai == TrangThaiNoiDung.ACTIVE.value
-        and da_co < min(toi_da, _DA_DU_ANH)
-    ):
-        ds = serper_service.tim_anh(f"{_tu_khoa_mon(mon)} món ăn", toi_da * 3)
-        them_duoc = _them_anh(
-            ds, mon.tenMon, toi_da - da_co, lambda a: anh_repo.them_mon(db, mon.idMonAn, a), anh_mon=True
-        )
-    _dat_anh_bia(mon, anh_repo.list_mon(db, mon.idMonAn))
-    return them_duoc
-
-
-def _luu_anh_quan(db: Session, dd: DiaDiem, anh_maps: str | None) -> int:
-    """Thumbnail Maps (nếu có) + 1 lượt Serper Images cho quán còn thiếu ảnh. Trả số ảnh mới thêm."""
-    if not settings.THU_THAP_ANH_BAT:
-        return 0
-    toi_da = settings.THU_THAP_SO_ANH_QUAN
-    them_duoc = 0
-    if anh_maps and anh_repo.them_dia_diem(db, dd.idDiaDiem, {"url": anh_maps, "nguon": "Google Maps"}):
-        them_duoc += 1
-    da_co = anh_repo.dem_dia_diem(db, dd.idDiaDiem)
-    if da_co < min(toi_da, _DA_DU_ANH):
-        ds = serper_service.tim_anh(f"{dd.tenDiaDiem} {dd.diaChi or 'Huế'}", toi_da * 3)
-        them_duoc += _them_anh(
-            ds, dd.tenDiaDiem, toi_da - da_co, lambda a: anh_repo.them_dia_diem(db, dd.idDiaDiem, a)
-        )
-    _dat_anh_bia(dd, anh_repo.list_dia_diem(db, dd.idDiaDiem))
-    return them_duoc
-
-
-def _luu_anh_mon_an_toan(db: Session, mon: MonAn) -> int:
-    """Lỗi ảnh không được làm hỏng việc lưu món: chỉ ghi log."""
-    try:
-        with db.begin_nested():
-            return _luu_anh_mon(db, mon)
-    except ExternalServiceError as e:
-        logger.warning("Tìm ảnh lỗi với món '%s': %s", mon.tenMon, e.message)
-    except Exception:
-        logger.exception("Lỗi khi lưu ảnh món '%s'", mon.tenMon)
-    return 0
-
-
-def _luu_anh_quan_an_toan(db: Session, dd: DiaDiem, anh_maps: str | None) -> int:
-    try:
-        with db.begin_nested():
-            return _luu_anh_quan(db, dd, anh_maps)
-    except ExternalServiceError as e:
-        logger.warning("Tìm ảnh lỗi với quán '%s': %s", dd.tenDiaDiem, e.message)
-    except Exception:
-        logger.exception("Lỗi khi lưu ảnh quán '%s'", dd.tenDiaDiem)
-    return 0
+def _ghi_gallery(db: Session, dt: MonAn | DiaDiem, gallery: list[dict]) -> int:
+    if isinstance(dt, MonAn):
+        return sum(anh_repo.them_mon(db, dt.idMonAn, a) for a in gallery)
+    return sum(anh_repo.them_dia_diem(db, dt.idDiaDiem, a) for a in gallery)
 
 
 def _anh_cua(db: Session, doi_tuong: MonAn | DiaDiem) -> list[Any]:
@@ -614,16 +626,20 @@ def _anh_cua(db: Session, doi_tuong: MonAn | DiaDiem) -> list[Any]:
     return anh_repo.list_dia_diem(db, doi_tuong.idDiaDiem)
 
 
-def _bo_sung_anh(db: Session, doi_tuong: MonAn | DiaDiem) -> int:
-    if isinstance(doi_tuong, MonAn):
-        return _luu_anh_mon_an_toan(db, doi_tuong)
-    return _luu_anh_quan_an_toan(db, doi_tuong, None)
+def _luu_anh_mon(db: Session, mon: MonAn, tk: dict[str, int], wiki: str | None = None) -> int:
+    mon.hinhAnh, gallery = _chuan_bi_anh(db, mon, wiki, tk)
+    so_anh = _ghi_gallery(db, mon, gallery)
+    db.flush()
+    return so_anh
 
 
 def don_anh_hong(db: Session, ap_dung: bool = False) -> dict[str, int]:
     """Tải thử mọi ảnh đã lưu. Mặc định chỉ thống kê; ap_dung=True mới xoá ảnh hỏng, tìm bổ sung
     cho món/quán bị thiếu ảnh và thay ảnh bìa hỏng. Ảnh lỗi tạm thời (mạng, 5xx) được giữ lại."""
-    doi_tuong = [*mon_an_repo.list_chua_an(db), *dia_diem_repo.list_tat_ca(db)]
+    doi_tuong = [
+        *mon_an_repo.list_chua_an(db),
+        *(d for d in dia_diem_repo.list_tat_ca(db) if d.trangThai != TrangThaiNoiDung.HIDDEN.value),
+    ]
     nhom = [(dt, _anh_cua(db, dt)) for dt in doi_tuong]
     urls = list({a.url for _, ds in nhom for a in ds} | {dt.hinhAnh for dt in doi_tuong if dt.hinhAnh})
     with ThreadPoolExecutor(_SO_LUONG_KIEM_TRA_ANH) as pool:
@@ -636,17 +652,22 @@ def don_anh_hong(db: Session, ap_dung: bool = False) -> dict[str, int]:
         tk["anhDaXet"] += len(ds)
         tk["anhHong"] += len(hong)
         tk["biaHong"] += bia_hong
-        if not hong and not bia_hong:
+        if not hong and not bia_hong and (dt.hinhAnh or "").strip():
             continue
         tk["canBoSung"] += len(ds) - len(hong) < _DA_DU_ANH
         if not ap_dung:
             continue
         for a in hong:
             anh_repo.xoa(db, a)
-        if bia_hong:
-            dt.hinhAnh = None
-        tk["anhBoSung"] += _bo_sung_anh(db, dt)  # chỉ tốn lượt Serper khi còn dưới _DA_DU_ANH ảnh
-        _dat_anh_bia(dt, _anh_cua(db, dt))
+        if not dt.hinhAnh or ket_qua[dt.hinhAnh] != kiem_tra_anh_service.TAM_THOI:
+            try:
+                dt.hinhAnh, gallery = _chuan_bi_anh(db, dt, None, _thong_ke_quan())
+                tk["anhBoSung"] += _ghi_gallery(db, dt, gallery)
+            except _ThieuAnh:
+                if bia_hong or not (dt.hinhAnh or "").strip():
+                    dt.hinhAnh = None
+                    if dt.trangThai == TrangThaiNoiDung.ACTIVE.value:
+                        dt.trangThai = TrangThaiNoiDung.HIDDEN.value
         tk["biaTrong"] += not dt.hinhAnh
         db.commit()
     return tk
@@ -666,7 +687,9 @@ def ten_mon_trong_ten_quan(ten_mon: str, ten_quan: str) -> bool:
     return any(k and f" {k} " in quan for k in cac_khoa)
 
 
-def _luu_quan(db: Session, mon: MonAn, p: dict[str, Any], ban_kinh_km: float) -> str | None:
+def _luu_quan(
+    db: Session, mon: MonAn, p: dict[str, Any], ban_kinh_km: float, tk: dict[str, int]
+) -> tuple[str, DiaDiem, int] | None:
     """`p` là kết quả đã chuẩn hoá bởi serper_service.chuan_hoa."""
     vi_do, kinh_do = p.get("viDo"), p.get("kinhDo")
     if not p.get("id") or vi_do is None or kinh_do is None:
@@ -685,9 +708,13 @@ def _luu_quan(db: Session, mon: MonAn, p: dict[str, Any], ban_kinh_km: float) ->
         "mucGia": p.get("mucGia"),
         "diemGoogle": Decimal(str(round(p["rating"], 2))) if p.get("rating") is not None else None,
         "soDanhGiaGoogle": int(p["soDanhGia"]) if p.get("soDanhGia") else None,
-        "hinhAnh": p.get("anh"),
     }
     dd = dia_diem_repo.get_by_place_id(db, p["id"])
+    if dd is not None and dd.trangThai == TrangThaiNoiDung.HIDDEN.value:
+        return None
+    fields["hinhAnh"], gallery = _chuan_bi_anh(
+        db, dd or DiaDiem(tenDiaDiem=ten, diaChi=p.get("diaChi")), p.get("anh"), tk
+    )
     if dd is None:
         dd = dia_diem_repo.create(
             db, maGooglePlace=p["id"], trangThai=TrangThaiNoiDung.ACTIVE.value, **fields
@@ -702,13 +729,13 @@ def _luu_quan(db: Session, mon: MonAn, p: dict[str, Any], ban_kinh_km: float) ->
     dac_trung = ten_mon_trong_ten_quan(mon.tenMon, ten)
     if not bao_cao_repo.mon_bi_go(db, mon.idMonAn, dd.idDiaDiem):  # admin đã gỡ qua báo cáo vi phạm
         dia_diem_repo.link_mon(db, mon.idMonAn, dd.idDiaDiem, dac_trung)
-    return ket_qua
+    return ket_qua, dd, _ghi_gallery(db, dd, gallery)
 
 
 def _thong_ke_quan() -> dict[str, int]:
     return {
         "monDaXet": 0, "quanMoi": 0, "quanCapNhat": 0, "lienKet": 0, "monXacMinh": 0, "loi": 0,
-        "anhMon": 0, "anhQuan": 0,
+        "anhMon": 0, "anhQuan": 0, "boQuaMonThieuAnh": 0, "boQuaQuanThieuAnh": 0, "loiTaiAnh": 0,
     }
 
 
@@ -772,7 +799,7 @@ def _duyet_mon(db: Session, mon: MonAn, kq: XacMinhMonOut) -> bool:
     if not (kq.wikipedia or kq.coQuan or kq.soNguonDocLap >= 2):
         return False
     db.refresh(mon, with_for_update=True)
-    if mon.trangThai != TrangThaiNoiDung.UNVERIFIED.value:
+    if mon.trangThai != TrangThaiNoiDung.UNVERIFIED.value or not mon.hinhAnh:
         return False
     mon.trangThai = TrangThaiNoiDung.ACTIVE.value
     if kq.wikipedia:
@@ -813,8 +840,13 @@ def xac_minh_admin(db: Session, id_mon: uuid.UUID) -> XacMinhMonOut:
             kq.loi.append("Wikipedia")
         tk = _thong_ke_quan()
         try:
+            _luu_anh_mon(db, mon, tk, nd.get("anh") if khop and nd else None)
+        except _ThieuAnh:
+            kq.loi.append("Thiếu ảnh món hợp lệ")
+            return kq
+        try:
             kq.coQuan = _tim_quan_cho_mon(
-                db, mon, settings.THU_THAP_QUAN_MOI_MON, settings.HUE_BAN_KINH_KM, tk, thu_thap_anh=False
+                db, mon, settings.THU_THAP_QUAN_MOI_MON, settings.HUE_BAN_KINH_KM, tk
             )
         except ExternalServiceError:
             tk["loi"] += 1
@@ -826,10 +858,6 @@ def xac_minh_admin(db: Session, id_mon: uuid.UUID) -> XacMinhMonOut:
                 mon.maWikipedia = nd["pageid"]
             if not mon.moTa:
                 mon.moTa = nd["extract"][:1000]
-        if da_duyet:
-            _luu_anh_mon_an_toan(db, mon)
-            if not mon.hinhAnh and khop and nd and settings.THU_THAP_ANH_BAT:
-                mon.hinhAnh = _anh_tai_duoc(nd.get("anh"))
         kq.hinhAnh = mon.hinhAnh
         kq.trangThai = TrangThaiNoiDung(mon.trangThai)
         db.commit()
@@ -847,12 +875,24 @@ def thu_thap_dia_diem(db: Session, so_quan_moi_mon: int, han_chot: float | None 
             logger.warning("Hết giờ thu thập địa điểm: đã xử lý %s/%s món", i, len(ds))
             thong_ke.update(hetGio=1, daXuLy=i, tongMon=len(ds))
             break
+        try:
+            with db.begin_nested():
+                so_anh = _luu_anh_mon(db, mon, thong_ke)
+            thong_ke["anhMon"] += so_anh
+        except _ThieuAnh:
+            thong_ke["boQuaMonThieuAnh"] += 1
+            continue
+        except HetGioThuThap:
+            raise
+        except Exception:
+            logger.exception("Lỗi khi cập nhật ảnh món '%s'", mon.tenMon)
+            thong_ke["loi"] += 1
+            continue
         co_quan = _tim_quan_cho_mon(db, mon, so_quan_moi_mon, ban_kinh, thong_ke)
         if _xac_minh_sau_maps(db, mon, co_quan, thong_ke):
             thong_ke["monXacMinh"] += 1
             _ghi_nhan("monAn", mon.idMonAn, False)
             logger.info("Đã xác minh món '%s' qua Maps hoặc Search", mon.tenMon)
-        thong_ke["anhMon"] += _luu_anh_mon_an_toan(db, mon)
         db.commit()
         if bao := _bao_tien_do.get():
             bao("diaDiem", thong_ke)
@@ -860,11 +900,11 @@ def thu_thap_dia_diem(db: Session, so_quan_moi_mon: int, han_chot: float | None 
 
 
 def _tim_quan_cho_mon(
-    db: Session, mon: MonAn, so_quan: int, ban_kinh: float, thong_ke: dict[str, int], *, thu_thap_anh: bool = True
+    db: Session, mon: MonAn, so_quan: int, ban_kinh: float, thong_ke: dict[str, int]
 ) -> bool:
     """1 lượt Serper cho 1 món. Trả True nếu có ít nhất 1 quán mang tên món (laMonDacTrung)."""
     try:
-        places = serper_service.tim_quan(_tu_khoa_mon(mon), settings.HUE_VI_DO, settings.HUE_KINH_DO, so_quan)
+        places = serper_service.tim_quan(_tu_khoa_mon(mon), settings.HUE_VI_DO, settings.HUE_KINH_DO, so_quan * 2)
     except ExternalServiceError as e:
         if e.code in _MA_CHUA_CAU_HINH:
             raise
@@ -873,20 +913,29 @@ def _tim_quan_cho_mon(
         return False
     thong_ke["monDaXet"] += 1
     co_quan_dac_trung = False
-    for p in places[:so_quan]:
-        # Xác minh trực tiếp không chờ tải ảnh hay tốn thêm lượt Serper Images cho từng quán.
-        p = {**p, "anh": _anh_tai_duoc(p.get("anh")) if thu_thap_anh else None}
+    da_luu = set()
+    for p in places:
+        if len(da_luu) >= so_quan:
+            break
+        if p.get("id") in da_luu:
+            continue
         try:
             with db.begin_nested():
-                kq = _luu_quan(db, mon, p, ban_kinh)
+                kq = _luu_quan(db, mon, p, ban_kinh, thong_ke)
             if kq:
-                thong_ke[kq] += 1
-                thong_ke["lienKet"] += 1
-                co_quan_dac_trung |= ten_mon_trong_ten_quan(mon.tenMon, p.get("ten") or "")
-            if kq and (dd := dia_diem_repo.get_by_place_id(db, p["id"])) is not None:
-                _ghi_nhan("diaDiem", dd.idDiaDiem, kq == "quanMoi")
-                if thu_thap_anh:
-                    thong_ke["anhQuan"] += _luu_anh_quan_an_toan(db, dd, p.get("anh"))
+                loai, dd, so_anh = kq
+                da_luu.add(p["id"])
+                thong_ke[loai] += 1
+                thong_ke["anhQuan"] += so_anh
+                if dia_diem_repo.get_link(db, mon.idMonAn, dd.idDiaDiem):
+                    thong_ke["lienKet"] += 1
+                    co_quan_dac_trung |= ten_mon_trong_ten_quan(mon.tenMon, p.get("ten") or "")
+                _ghi_nhan("diaDiem", dd.idDiaDiem, loai == "quanMoi")
+        except _ThieuAnh:
+            thong_ke["boQuaQuanThieuAnh"] += 1
+            logger.info("Bỏ qua quán thiếu ảnh: %s", p.get("ten"))
+        except HetGioThuThap:
+            raise
         except Exception:
             logger.exception("Lỗi khi lưu quán cho '%s'", mon.tenMon)
             thong_ke["loi"] += 1
@@ -1120,7 +1169,9 @@ def lam_giau_mon(id_mon: Any, session_factory: Callable[[], Session] | None = No
             try:
                 ten_dm = danh_muc_repo.get_by_id(db, mon.idDanhMucMonAn)
                 uv = {"tenMon": mon.tenMon, "tenGoiKhac": [], "danhMuc": ten_dm.tenDanhMuc if ten_dm else None}
-                _xu_ly_ung_vien(db, [uv], _ten_danh_muc(db))
+                ket_qua = _xu_ly_ung_vien(db, [uv], _ten_danh_muc(db))
+                if not ket_qua["capNhat"]:
+                    return
                 db.refresh(mon)
                 thong_ke = _thong_ke_quan()
                 co_quan = _tim_quan_cho_mon(
@@ -1130,7 +1181,6 @@ def lam_giau_mon(id_mon: Any, session_factory: Callable[[], Session] | None = No
                     _bao_mon_scan(db, mon)
                 else:
                     _xac_minh_sau_maps(db, mon, co_quan, thong_ke)
-                thong_ke["anhMon"] += _luu_anh_mon_an_toan(db, mon)
                 db.commit()
                 logger.info("Làm giàu món scan '%s': %s, quán %s", mon.tenMon, mon.trangThai, thong_ke)
             except Exception:

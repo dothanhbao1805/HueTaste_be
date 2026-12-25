@@ -45,6 +45,9 @@ def gia_lap(monkeypatch):
     """Trả về dict để test đổi danh sách món Gemini đề xuất và đọc lại prompt."""
     state = {"danh_sach": [], "prompts": [], "places": {}, "anh": {}, "tim_anh": []}
 
+    for ten in ("Bánh khoái", "Món bịa đặt", "Bánh canh Nam Phổ", "Bánh ép"):
+        state["anh"][f"{ten} Huế món ăn"] = [_anh("https://a/ep.jpg", f"{ten} Huế")]
+
     def fake_llm(prompt, schema, **kw):
         state["prompts"].append(prompt)
         state.setdefault("thu_tu", []).append(kw.get("thu_tu"))
@@ -138,7 +141,7 @@ def test_xac_minh_thieu_nguon(db_session, gia_lap, monkeypatch):
     monkeypatch.setattr(serper_service, "tim_web", loi)
     kq = thu_thap_service.xac_minh_admin(db_session, mon.idMonAn)
     assert kq.loi == ["Google Search"] and kq.trangThai == "unverified"
-    assert gia_lap["tim_anh"] == []
+    assert all(q == "Bánh ép Huế món ăn" for q in gia_lap["tim_anh"])
 
 
 def test_admin_kiem_tra_google_ke_ca_khi_co_quan(db_session, gia_lap, monkeypatch):
@@ -149,8 +152,8 @@ def test_admin_kiem_tra_google_ke_ca_khi_co_quan(db_session, gia_lap, monkeypatc
     kq = thu_thap_service.xac_minh_admin(db_session, mon.idMonAn)
     assert len(queries) == 1 and "Bánh ép" in queries[0]
     assert kq.coQuan and kq.trangThai == "active"
-    assert gia_lap["tim_anh"] == ["Bánh ép Huế món ăn"]
-    assert kq.hinhAnh is None
+    assert "Bánh ép Bà Đỏ Huế" in gia_lap["tim_anh"]
+    assert kq.hinhAnh == "https://a/ep.jpg"
 
 
 def test_web_du_phong(db_session, gia_lap, monkeypatch):
@@ -171,7 +174,8 @@ def test_thu_thap_mon_an_xac_minh_va_khong_trung(db_session, gia_lap):
         {"tenMon": "Món bịa đặt", "danhMuc": "Ăn vặt"},
     ]
     tk = thu_thap_service.thu_thap_mon_an(db_session, 10)
-    assert tk == {"deXuat": 3, "moi": 3, "capNhat": 0, "chuaXacMinh": 1, "loi": 0, "anhMon": 0}
+    assert tk == {"deXuat": 3, "moi": 3, "capNhat": 0, "chuaXacMinh": 1, "loi": 0, "anhMon": 1,
+                  "boQuaMonThieuAnh": 0, "loiTaiAnh": 0}
     # bước liệt kê món và bước trích tag dùng thứ tự nhà cung cấp riêng
     from app.core.config import settings
 
@@ -631,6 +635,78 @@ def test_anh_wikipedia_hong_thi_lay_bia_tu_gallery(db_session, gia_lap, monkeypa
     assert db_session.scalar(select(MonAn)).hinhAnh == "https://a/1.jpg"
 
 
+def test_thieu_anh_bo_qua_mon_ke_ca_khi_co_wiki(db_session, gia_lap, monkeypatch):
+    gia_lap["danh_sach"] = _MON_BUN_BO
+    _gia_lap_kiem_tra(monkeypatch, ket_qua={_ANH_WIKI: kiem_tra_anh_service.HONG})
+    tk = thu_thap_service.thu_thap_mon_an(db_session, 1)
+    assert tk["boQuaMonThieuAnh"] == tk["loiTaiAnh"] == 1
+    assert tk["moi"] == _dem(db_session, MonAn) == _dem(db_session, MonAnSoThich) == 0
+
+
+def test_loi_tam_thoi_thu_lai_anh(db_session, gia_lap, monkeypatch):
+    gia_lap["danh_sach"] = _MON_BUN_BO
+    lan = iter([kiem_tra_anh_service.TAM_THOI, kiem_tra_anh_service.OK])
+    monkeypatch.setattr(kiem_tra_anh_service, "kiem_tra", lambda url: next(lan))
+    assert thu_thap_service.thu_thap_mon_an(db_session, 1)["moi"] == 1
+    assert db_session.scalar(select(MonAn.hinhAnh)) == _ANH_WIKI
+
+
+def test_don_anh_hong_an_khi_mat_anh_cuoi(db_session, gia_lap, monkeypatch):
+    gia_lap["danh_sach"] = _MON_BUN_BO
+    thu_thap_service.thu_thap_mon_an(db_session, 1)
+    _gia_lap_kiem_tra(monkeypatch, ket_qua={_ANH_WIKI: kiem_tra_anh_service.HONG})
+    tk = thu_thap_service.don_anh_hong(db_session, ap_dung=True)
+    assert tk["biaTrong"] == 1
+    assert db_session.scalar(select(MonAn.trangThai)) == "hidden"
+
+
+def test_bo_sung_anh_dung_ma_quan(db_session, gia_lap):
+    from scripts.bo_sung_anh import tim_anh
+
+    dd = DiaDiem(tenDiaDiem="Chè Hẻm", diaChi="Huế", viDo=16.47, kinhDo=107.59,
+                 trangThai="unverified", maGooglePlace="p2")
+    db_session.add(dd)
+    db_session.flush()
+    gia_lap["places"]["Chè Hẻm Huế"] = [_place("p1", "Chè Hẻm"), _place("p2", "Chè Hẻm")]
+    assert tim_anh(db_session, dd)["url"] == "https://lh5.googleusercontent.com/p2"
+    assert dd.hinhAnh is None
+
+
+def test_thieu_anh_quan_thi_xet_quan_ke_tiep(db_session, gia_lap):
+    gia_lap["danh_sach"] = _MON_BUN_BO
+    thu_thap_service.thu_thap_mon_an(db_session, 1)
+    gia_lap["places"]["Bún bò Huế"] = [
+        {**_place("p1", "Quán A"), "thumbnailUrl": None}, _place("p2", "Quán B"),
+    ]
+    tk = thu_thap_service.thu_thap_dia_diem(db_session, 1)
+    assert tk["boQuaQuanThieuAnh"] == tk["quanMoi"] == tk["lienKet"] == 1
+    assert db_session.scalars(select(DiaDiem.maGooglePlace)).all() == ["p2"]
+    assert _dem(db_session, MonAnDiaDiem) == 1
+
+
+def test_admin_khong_duyet_khi_thieu_anh(db_session, gia_lap, monkeypatch):
+    mon = _mon_web(db_session, gia_lap)
+    gia_lap["web"] = _web()
+    monkeypatch.setattr(llm_service, "generate_json", lambda *a, **kw: [0, 1])
+    _gia_lap_kiem_tra(monkeypatch, ket_qua={mon.hinhAnh: kiem_tra_anh_service.HONG})
+    kq = thu_thap_service.xac_minh_admin(db_session, mon.idMonAn)
+    assert kq.trangThai == "unverified" and "Thiếu ảnh món hợp lệ" in kq.loi
+
+
+def test_khong_luu_quan_neu_gallery_loi(db_session, gia_lap, monkeypatch):
+    gia_lap["danh_sach"] = _MON_BUN_BO
+    thu_thap_service.thu_thap_mon_an(db_session, 1)
+    gia_lap["places"]["Bún bò Huế"] = [_place("p1", "Quán A")]
+
+    def loi(*args):
+        raise RuntimeError("Không ghi được ảnh")
+
+    monkeypatch.setattr(anh_repo, "them_dia_diem", loi)
+    tk = thu_thap_service.thu_thap_dia_diem(db_session, 1)
+    assert tk["loi"] == 1
+    assert tk["quanMoi"] == _dem(db_session, DiaDiem) == _dem(db_session, MonAnDiaDiem) == 0
+
+
 def test_da_du_anh_van_dien_bia_con_trong_ma_khong_ton_serper(db_session, gia_lap, monkeypatch):
     gia_lap["danh_sach"] = _MON_BUN_BO
     gia_lap["anh"] = {_KHOA_ANH_MON: [_anh("https://a/1.jpg", "Bún bò Huế"), _anh("https://a/2.jpg", "Bún bò Huế")]}
@@ -640,7 +716,7 @@ def test_da_du_anh_van_dien_bia_con_trong_ma_khong_ton_serper(db_session, gia_la
     db_session.commit()
     so_lan = len(gia_lap["tim_anh"])
 
-    assert thu_thap_service._luu_anh_mon(db_session, mon) == 0
+    assert thu_thap_service._luu_anh_mon(db_session, mon, thu_thap_service._thong_ke_quan()) == 0
     assert mon.hinhAnh == "https://a/1.jpg"
     assert len(gia_lap["tim_anh"]) == so_lan
 
@@ -691,7 +767,7 @@ def test_don_anh_hong_ap_dung(db_session, gia_lap, mon_co_anh_hong):
     assert tk["anhBoSung"] == 1 and tk["biaTrong"] == 0
     # ảnh lỗi tạm thời được giữ, ảnh hỏng không bị thêm lại khi tìm bổ sung
     assert _url_gallery(db_session, mon_co_anh_hong) == ["https://a/tam.jpg", "https://a/moi.jpg"]
-    assert mon_co_anh_hong.hinhAnh == "https://a/tam.jpg"
+    assert mon_co_anh_hong.hinhAnh == "https://a/moi.jpg"
 
 
 def test_don_anh_hong_giu_bia_loi_tam_thoi(db_session, gia_lap, monkeypatch):
