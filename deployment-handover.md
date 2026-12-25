@@ -38,7 +38,9 @@ Tài liệu cho người tiếp quản website Admin, API và ứng dụng Andro
           └── HTTP 80 chuyển sang HTTPS
 ```
 
-Compose dùng project `huetaste` với bốn service `db`, `api`, `web`, `caddy`. API chạy một worker Uvicorn. Worker thu thập theo lịch chưa được khai báo trong Compose. Caddy quản lý chứng chỉ. VPS mở TCP 22, 80, 443. MySQL và FastAPI chỉ dùng mạng Docker nội bộ.
+Compose dùng project `huetaste` với năm service `db`, `api`, `worker-dich`, `web`, `caddy`. API chạy một worker Uvicorn. Caddy quản lý chứng chỉ. VPS mở TCP 22, 80, 443. MySQL và FastAPI chỉ dùng mạng Docker nội bộ.
+
+`worker-dich` chạy `python -u -m scripts.worker --chi-dich` ngay khi khởi động và mỗi 15 phút. Worker dùng Gemini để dịch tên và mô tả món active còn thiếu bản dịch. Khi crawler cập nhật mô tả tiếng Việt, bản dịch cũ được đánh dấu cần dịch lại. Worker này không thu thập món, quán hay tra dinh dưỡng. Kiểm tra `dc logs --tail=40 worker-dich` để xem số món đã dịch và còn chờ. Healthcheck chỉ kiểm tra tiến trình và kết nối MySQL. Khi còn món chờ qua nhiều lượt, kiểm tra hạn mức Gemini và lỗi dịch trong log.
 
 **Điểm cần kiểm tra trước ngày bảo vệ:** xem hạn thuê và gia hạn trong AZVPS, quyền quản lý tên miền DuckDNS, dung lượng ổ đĩa, bản sao ngoài VPS và hạn mức API. Gói ban đầu chỉ thuê một tháng.
 
@@ -128,7 +130,7 @@ Ví dụ trên áp dụng khi đang ở `master`. Dùng `git add <đường-dẫ
 1. **Test.** Backend chạy Pytest và thử Alembic trên MySQL 8.4 trống. Frontend chạy `npm ci`, Vitest. Dockerfile web chạy kiểm tra TypeScript và Vite build. Khi sửa migration, thử thêm trên bản sao DB thật vì CI dùng DB trống.
 2. **Publish.** Runner build image, gắn tag `sha-<SHA đầy đủ>` và đẩy vào `ghcr.io/dothanhbao1805/huetaste-be` hoặc `ghcr.io/dothanhbao1805/huetaste-fe`. VPS dùng digest và đối chiếu nhãn revision.
 3. **Production.** SSH qua tài khoản `huetaste-ci` với hai khóa giới hạn lệnh riêng. Script lấy khóa đồng bộ, chặn mã lượt chạy cũ, tải image bằng token tạm. Nếu API có Alembic head mới, script backup MySQL trước khi chạy migration.
-4. **Chuyển phiên bản.** Chỉ thay container `api` hoặc `web`. Có thể gián đoạn ngắn. API phải trả health hợp lệ và mảng danh mục. Web phải trả trang chính cùng nội dung file JS. Script thử tối đa 10 lần rồi ghi phiên bản đã qua kiểm tra.
+4. **Chuyển phiên bản.** Khi triển khai hoặc rollback backend, `api` và `worker-dich` cùng dùng một digest của `API_IMAGE`. Triển khai `web` chỉ thay container web. Có thể gián đoạn ngắn. API phải trả health hợp lệ và mảng danh mục. Web phải trả trang chính cùng nội dung file JS. Script thử tối đa 10 lần rồi ghi phiên bản đã qua kiểm tra.
 
 **Cách xác nhận:** mở đúng repo → Actions → lượt chạy đúng SHA. Cả ba job `test`, `publish`, `production` phải thành công cho một lần deploy mới. Nếu `production` là `skipped`, bản mới chưa lên VPS. Lượt đầu đã đối chiếu gồm [backend](https://github.com/dothanhbao1805/HueTaste_be/actions/runs/50993606360) và [frontend](https://github.com/dothanhbao1805/HueTaste_fe/actions/runs/50993615472).
 

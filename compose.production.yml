@@ -56,6 +56,25 @@ services:
       retries: 5
       start_period: 20s
 
+  worker-dich:
+    <<: *runtime
+    image: ${API_IMAGE:-huetaste-api:latest}
+    command: ["python", "-u", "-m", "scripts.worker", "--chi-dich"]
+    env_file:
+      - ../../shared/api.env
+    environment:
+      DATABASE_URL: mysql+pymysql://huetaste:${DB_PASSWORD:?Missing DB_PASSWORD}@db:3306/huetaste?charset=utf8mb4
+      DEBUG: "false"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from pathlib import Path; from app.db.session import engine; assert b'--chi-dich' in Path('/proc/1/cmdline').read_bytes(); engine.connect().close()"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
   web:
     <<: *runtime
     image: ${WEB_IMAGE:-huetaste-web:latest}

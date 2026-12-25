@@ -60,6 +60,18 @@ def test_migration_requires_backup_and_blocks_incompatible_rollback(server):
     r.replace.assert_called_once()
 
 
+@pytest.mark.parametrize("service", ["api", "web"])
+def test_translation_worker_follows_api_only(service, monkeypatch):
+    dc = Mock()
+    monkeypatch.setattr(r, "dc", dc)
+    monkeypatch.setattr(r, "check", Mock())
+    r.replace(service, "image-by-digest")
+    args = dc.call_args.args
+    assert ("worker-dich" in args) == (service == "api")
+    assert service in args and "--wait" in args
+    assert dc.call_args.kwargs["env"][service.upper() + "_IMAGE"] == "image-by-digest"
+
+
 def test_reject_untrusted_digest(server):
     with pytest.raises(ValueError):
         r.validate(dict(server, digest="latest"))

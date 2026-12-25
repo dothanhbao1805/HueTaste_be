@@ -110,8 +110,9 @@ def pull(image, request):
 
 def replace(service, image):
     env = dict(os.environ, **{service.upper() + "_IMAGE": image})
+    services = ("api", "worker-dich") if service == "api" else (service,)
     dc("up", "-d", "--no-deps", "--no-build", "--pull", "never", "--wait",
-       "--wait-timeout", "100", service, env=env)
+       "--wait-timeout", "100", *services, env=env)
     check(service)
 
 
