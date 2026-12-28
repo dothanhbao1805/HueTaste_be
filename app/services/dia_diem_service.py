@@ -1,3 +1,4 @@
+import random
 import uuid
 
 from sqlalchemy.orm import Session
@@ -13,6 +14,7 @@ from app.schemas.mon_an import AnhOut, DiaDiemChiTietOut, DiaDiemOut, MonAnOut, 
 
 # Dữ liệu quán ở Huế chỉ vài trăm bản ghi: lọc thô bằng SQL rồi tính khoảng cách + phân trang trong Python
 _GIOI_HAN_UNG_VIEN = 2000
+_SO_QUAN_NOI_BAT = 20
 # Số lượt đánh giá "ảo" kéo điểm về mức chung: quán càng ít lượt càng gần điểm trung bình toàn bộ
 _SO_LUOT_CAN_BANG = 50
 
@@ -87,8 +89,10 @@ def noi_bat(db: Session, size: int) -> Page[DiaDiemOut]:
     xep_hang = sorted(
         ung_vien, key=lambda dd: (not dd.hinhAnh, -diem_xep_hang(dd), -(dd.soDanhGiaGoogle or 0), dd.tenDiaDiem)
     )
+    top = xep_hang[:_SO_QUAN_NOI_BAT]
+    lua_chon = random.sample(top, k=min(size, len(top)))
     return Page[DiaDiemOut](
-        items=[dia_diem_out(dd) for dd in xep_hang[:size]], total=len(xep_hang), page=1, size=size
+        items=[dia_diem_out(dd) for dd in lua_chon], total=len(xep_hang), page=1, size=size
     )
 
 

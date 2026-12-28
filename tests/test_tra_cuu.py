@@ -1,4 +1,6 @@
 from decimal import Decimal
+import random
+from unittest.mock import patch
 import uuid
 import time
 from datetime import datetime
@@ -102,21 +104,38 @@ def test_dia_diem_noi_bat(client, db_session):
     )
     db_session.commit()
 
-    r = client.get(f"{API}/dia-diem/noi-bat")  # không cần token và không bị route /{id_dia_diem} bắt
-    assert r.status_code == 200
-    body = r.json()
-    assert [d["tenDiaDiem"] for d in body["items"]] == [
-        "Nhieu luot", "It luot", "Binh thuong A", "Binh thuong B", "Binh thuong C",
-    ]
-    assert body["total"] == 6 and body["page"] == 1 and body["size"] == 5
-    assert all(d["khoangCachKm"] is None for d in body["items"])
+    url = f"{API}/dia-diem/noi-bat"
+    with patch("app.services.dia_diem_service.random.sample", wraps=random.sample) as sample:
+        r = client.get(url)
+        assert r.status_code == 200
+        body = r.json()
+        top = sample.call_args.args[0]
+        assert [dd.tenDiaDiem for dd in top] == [
+            "Nhieu luot", "It luot", "Binh thuong A", "Binh thuong B", "Binh thuong C", "Khong anh",
+        ]
+        names = [d["tenDiaDiem"] for d in body["items"]]
+        assert len(names) == len(set(names)) == 5
+        assert set(names) <= {dd.tenDiaDiem for dd in top}
+        assert body["total"] == 6 and body["page"] == 1 and body["size"] == 5
+        assert all(d["khoangCachKm"] is None for d in body["items"])
 
-    r = client.get(f"{API}/dia-diem/noi-bat", params={"size": 20}).json()
-    assert r["items"][-1]["tenDiaDiem"] == "Khong anh"  # quán không ảnh xếp sau dù điểm cao
+        items = client.get(url, params={"size": 20}).json()["items"]
+        assert len(items) == 6
+        assert {d["tenDiaDiem"] for d in items} == {dd.tenDiaDiem for dd in top}
+
+        db_session.add_all([quan(f"Quan {i:02}", "3.0") for i in range(15)])
+        db_session.commit()
+        sample.reset_mock()
+        for _ in range(2):
+            items = client.get(url).json()["items"]
+            assert len(sample.call_args.args[0]) == 20
+            assert len(items) == len({d["tenDiaDiem"] for d in items}) == 5
+            assert all(d["tenDiaDiem"] != "Khong anh" for d in items)
+        assert sample.call_count == 2
 
     assert len(client.get(f"{API}/dia-diem/noi-bat", params={"size": 2}).json()["items"]) == 2
     assert client.get(f"{API}/dia-diem/noi-bat", params={"size": 21}).status_code == 422
-    assert client.get(f"{API}/dia-diem/{r['items'][0]['idDiaDiem']}").status_code == 200
+    assert client.get(f"{API}/dia-diem/{body['items'][0]['idDiaDiem']}").status_code == 200
 
 
 def test_so_thich_cua_toi(client, db_session, user_token):

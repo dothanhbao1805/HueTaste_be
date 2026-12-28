@@ -10,3 +10,10 @@ __pycache__/
 uploads/
 .mcp.json
 .ci-bootstrap/
+
+# Graphify (local only)
+graphify-out/
+/.graphifyignore
+/.codex/skills/graphify/
+/.codex/hooks.json
+/AGENTS.md
