@@ -96,6 +96,10 @@ def list_mon(db: Session, id_mon: uuid.UUID, page: int, size: int) -> TrangDanhG
 
 def list_quan(db: Session, id_dia_diem: uuid.UUID, page: int, size: int) -> TrangDanhGiaOut:
     dd = dia_diem_service.get_active(db, id_dia_diem)
-    _, so = danh_gia_repo.thong_ke(db, id_dia_diem=id_dia_diem)
+    tong, so = danh_gia_repo.thong_ke(db, id_dia_diem=id_dia_diem)
     diem = float(dd.diemTrungBinh) if dd.diemTrungBinh is not None else None
-    return _trang(db, so, diem, id_dia_diem=id_dia_diem, page=page, size=size)
+    trang = _trang(db, so, diem, id_dia_diem=id_dia_diem, page=page, size=size)
+    trang.diemGoogle = float(dd.diemGoogle) if dd.diemGoogle is not None else None
+    trang.soDanhGiaGoogle = dd.soDanhGiaGoogle
+    trang.diemHueTaste = round(tong / so, 2) if so else None
+    return trang

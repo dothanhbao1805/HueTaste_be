@@ -37,3 +37,6 @@ class TrangDanhGiaOut(BaseModel):
     diemTrungBinh: float | None = Field(
         default=None, description="Món: TB đánh giá app. Quán: gộp rating Google với đánh giá app"
     )
+    diemGoogle: float | None = None
+    soDanhGiaGoogle: int | None = None
+    diemHueTaste: float | None = Field(default=None, description="Quán: điểm trung bình của các đánh giá trên HueTaste")
